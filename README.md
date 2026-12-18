@@ -62,9 +62,21 @@ curl -X POST http://localhost:8000/api/reload
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/api/health` | status, data folder, last load time |
-| GET | `/api/dashboard` | every dataset in one JSON (what the frontend uses) |
-| GET | `/api/dataset/{name}` | one dataset: `kpis`, `rates`, `daily`, `states`, `stores`, `store_depth`, `basket`, `asm`, `distributors`, `rsm`, `dispatch` |
+| GET | `/api/options` | values for the filter dropdowns |
+| GET | `/api/dashboard` | every dataset in one JSON (what the frontend uses); filters `start end rsm asm state region` |
+| GET | `/api/customers` | **customer directory with names, mobiles and emails**: same filters plus `q`, `status`, `sort`, `desc`, `page`, `size` |
+| GET | `/api/customers.csv` | the same customers as a CSV download |
+| GET | `/api/retailers` | retailers sent a promo kit (courier tracking file) and whether each is activated, i.e. has customer registrations; same filters |
+| GET | `/api/rewards` | reward winners (Noise earbuds, Noise smart watches, MMT vouchers from `Technosport_Reward Details (3).xlsx`) and the Jio Hotstar list: approved customers, one per mobile, who won none of those; same filters. Contains personal data |
+| GET | `/api/rewards.xlsx` | the same as an Excel file with Summary, Winners and Jio Hotstar sheets |
 | POST | `/api/reload` | re-reads the Excel files |
 
 The API has no login. If the server is reachable from the internet, put it behind your VPN or add
-auth in Nginx (basic auth), because it exposes store-level sales figures.
+auth in Nginx (basic auth), because it exposes store-level sales figures and, through the Customers module,
+customer names, mobile numbers and email addresses.
+
+## Pincode directory
+
+Kits are placed in a state and district with `backend/reference/pincode_directory.csv`, built from the
+India Post All India Pincode Directory (data.gov.in, Government Open Data License - India).
+To refresh it: `cd backend/reference && python build_pincodes.py`, then `POST /api/reload` or restart the server.

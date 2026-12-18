@@ -13,6 +13,7 @@ The workbook folder is set by POWERPLAY_DATA_DIR (default: ../../PowerPlay Data)
 """
 import os
 import pathlib
+import difflib
 import re
 
 import pandas as pd
@@ -23,19 +24,23 @@ DATA_DIR = pathlib.Path(os.environ.get("POWERPLAY_DATA_DIR", DEFAULT_DIR))
 PROMO_FILE = "Powerplay_Promo_All_Data_2-13Dec2026.xlsx"
 FORM_FILE = "Power Play offer .xlsx"
 TRACK_FILE = "Retailers Tracking Details Updated.xlsx"
+# India Post pincode directory (pincode -> district, state); rebuild with reference/build_pincodes.py
+REWARD_FILE = "Technosport_Reward Details (3).xlsx"   # winners: Noise earbuds, Noise watches, MMT vouchers
+REWARD_SHEETS = [("Noise Ear Buds", "Noise earbuds"), ("Noise Smart Watches", "Noise smart watch"), ("MMT Weekly", "MMT voucher")]
+PINCODE_FILE = pathlib.Path(__file__).resolve().parent / "reference" / "pincode_directory.csv"
 
 RSM_ORDER = ["Amit", "Akhilesh", "Prabhakar", "Samarpan"]
 
 # States with no branding-form match get an RSM by geography. Edit if wrong.
 STATE_RSM_ASSUMED = {
-    "Gujarat": "Samarpan", "Goa": "Samarpan",
+    "Gujarat": "Samarpan", "Goa": "Samarpan", "Dadra and Nagar Haveli and Daman and Diu": "Samarpan",
     "Haryana": "Akhilesh", "Himachal Pradesh": "Akhilesh", "Chandigarh": "Akhilesh",
     "Pondicherry": "Prabhakar", "Kerala": "Prabhakar",
     "Sikkim": "Amit", "Nagaland": "Amit", "Andaman and Nico.In.": "Amit",
     "Arunachal Pradesh": "Amit", "Meghalaya": "Amit", "Manipur": "Amit", "Mizoram": "Amit",
 }
-# Courier hubs whose sheets have no pincode or address
-HUB_DEFAULT_STATE = {"Jammu": "Jammu and Kashmir", "Assam": "Assam", "Punjab": "Punjab"}
+# Courier hubs whose sheets have no pincode or address; used only when nothing else places a kit
+HUB_DEFAULT_STATE = {"Jammu": "Jammu and Kashmir", "Assam": "Assam"}  # single-state hubs only
 
 _norm = lambda s: re.sub(r"[^a-z0-9]", "", str(s).lower())
 
@@ -46,7 +51,7 @@ STATE_REGION = {
     # North
     "Delhi": "North", "Punjab": "North", "Haryana": "North", "Himachal Pradesh": "North",
     "Jammu and Kashmir": "North", "Uttar Pradesh": "North", "Uttarakhand": "North",
-    "Rajasthan": "North", "Chandigarh": "North",
+    "Rajasthan": "North", "Chandigarh": "North", "Ladakh": "North",
     # South
     "Andhra Pradesh": "South", "Karnataka": "South", "Kerala": "South", "Tamil Nadu": "South",
     "Telangana": "South", "Pondicherry": "South", "Andaman and Nico.In.": "South",
@@ -55,7 +60,7 @@ STATE_REGION = {
     "Tripura": "East", "Sikkim": "East", "Nagaland": "East", "Arunachal Pradesh": "East",
     "Meghalaya": "East", "Manipur": "East", "Mizoram": "East",
     # West (incl. Central)
-    "Maharashtra": "West", "Gujarat": "West", "Goa": "West", "Madhya Pradesh": "West", "Chattisgarh": "West",
+    "Maharashtra": "West", "Gujarat": "West", "Goa": "West", "Dadra and Nagar Haveli and Daman and Diu": "West", "Madhya Pradesh": "West", "Chattisgarh": "West",
 }
 
 
@@ -66,6 +71,45 @@ def region_of(state):
 def _records(df):
     df = df.astype(object).where(pd.notna(df), None)
     return df.to_dict(orient="records")
+
+
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def _parse_dates(text):
+    """'2nd Dec 2026' -> (d, d); '2nd to 7th Dec 2026', '8th Dec to 13th 2026', '2nd Dec 2026 to 5th Jan 2027' -> (start, end)."""
+    parts = re.findall(r"(\d{1,2})(?:st|nd|rd|th)?(?:\s+([A-Za-z]{3,}))?(?:\s+(\d{4}))?", str(text))
+    if not parts:
+        return None, None
+    days = [int(p[0]) for p in parts]
+    mons = [_MONTHS.get(p[1][:3].lower()) if p[1] else None for p in parts]
+    yrs = [int(p[2]) if p[2] else None for p in parts]
+    for i in range(len(parts) - 1, -1, -1):           # fill a missing month / year from the next part, then the previous
+        mons[i] = mons[i] or next((m for m in mons[i:] if m), None) or next((m for m in reversed(mons[:i]) if m), None)
+        yrs[i] = yrs[i] or next((y for y in yrs[i:] if y), None) or next((y for y in reversed(yrs[:i]) if y), None)
+    try:
+        dates = [pd.Timestamp(year=y, month=m, day=d) for d, m, y in zip(days, mons, yrs)]
+    except (TypeError, ValueError):
+        return None, None
+    return min(dates), max(dates)
+
+
+def _short(day):
+    return pd.Timestamp(day).strftime("%-d %b") if os.name != "nt" else pd.Timestamp(day).strftime("%#d %b")
+
+
+def _state_name(s):
+    s = " ".join(str(s).split()).strip()
+    return s.title() if s.isupper() else s   # keep the customer file's spellings (e.g. "Chattisgarh")
+
+
+def _clean_shop(name):
+    """Shop name for matching: drop '(TOWN)' suffixes and ' - town' tails, then normalise."""
+    if not isinstance(name, str):
+        return ""
+    n = re.sub(r"\(.*?(\)|$)", " ", name)
+    n = re.sub(r"\s-\s?\w+\s*$", "", n)
+    return _norm(n)
 
 
 def _bucket(value):
@@ -90,6 +134,7 @@ class PowerplayData:
         self._load_form()
         self._build_territories()
         self._load_dispatch()
+        self._load_rewards()
 
     # ------------------------------------------------------------ loading
     def _load_customers(self):
@@ -104,6 +149,12 @@ class PowerplayData:
         c["rejected"] = (st == "Rejected").astype(int)
         c["completed"] = (c["Completed"] == "Yes").astype(int)
         c["not_completed"] = 1 - c["completed"]
+        # customer directory helpers
+        c["status"] = st.replace({"Not Completed": "No bill"}).fillna("No bill")
+        c["entries"] = c.groupby("Mobile")["Mobile"].transform("size")
+        txt = lambda col: c[col].fillna("").astype(str)
+        c["_search"] = (txt("Name") + " " + txt("Mobile") + " " + txt("Email") + " " + txt("Store Name") + " "
+                        + txt("Store City") + " " + txt("Store Pincode") + " " + c["state"]).str.lower()
         self.c = c
 
     def _load_form(self):
@@ -146,27 +197,83 @@ class PowerplayData:
         f["region"] = f["state"].map(region_of)
 
     def _load_dispatch(self):
-        c = self.c
-        pin_state = c.groupby(c["Store Pincode"].astype(str))["state"].agg(lambda x: x.mode().iloc[0]).to_dict()
-        pre_state = c.groupby(c["Store Pincode"].astype(str).str[:3])["state"].agg(lambda x: x.mode().iloc[0]).to_dict()
-        state_names = sorted(set(c["state"]) | {"Chandigarh", "Haryana"}, key=len, reverse=True)
+        """Courier sheets -> one row per kit, placed in a state and district.
 
-        def locate(hub, pincode, address):
+        Order of evidence: pincode in the India Post directory -> pincode's first 3 digits ->
+        state or district named in the address / city column -> shop name matched to a customer
+        store -> home state of a single-state hub (Jammu, Assam) -> Unknown.
+        """
+        c = self.c
+        pdir = pd.read_csv(PINCODE_FILE, dtype=str) if PINCODE_FILE.exists() else pd.DataFrame(columns=["pincode", "district", "state"])
+        pin_info = dict(zip(pdir["pincode"], zip(pdir["state"], pdir["district"])))
+        pre_state = pdir.assign(p3=pdir["pincode"].str[:3]).groupby("p3")["state"].agg(lambda x: x.mode().iloc[0]).to_dict()
+        # fall back to the customer file for pincodes the directory lacks
+        for p, st in c.groupby(c["Store Pincode"].astype(str))["state"].agg(lambda x: x.mode().iloc[0]).items():
+            pin_info.setdefault(p, (st, None))
+        state_names = sorted(set(pdir["state"]) | set(c["state"]), key=len, reverse=True)
+        state_alias = {"CHHATTISGARH": "Chattisgarh", "PUDUCHERRY": "Pondicherry", "ORISSA": "Odisha",
+                       "J&K": "Jammu and Kashmir", "ANDAMAN": "Andaman and Nico.In.", "ARUNACHAL": "Arunachal Pradesh",
+                       "BANGALORE": "Karnataka", "BENGALURU": "Karnataka"}
+        # district names that point to exactly one state (skip short / generic ones)
+        dist_state = pdir.groupby("district")["state"].agg(lambda x: x.unique().tolist())
+        generic = {"Central", "North", "South", "East", "West", "North East", "North West", "South East", "South West", "New Delhi"}
+        districts = {d.upper(): (st[0], d) for d, st in dist_state.items() if len(st) == 1 and len(d) >= 4 and d not in generic}
+        district_names = sorted(districts, key=len, reverse=True)
+        # shop name -> state / pincode of the matching customer store
+        cs = c.dropna(subset=["Store Name"])
+        # only names that occur in a single state: generic names ("Sports Zone") exist in many states
+        g = cs.groupby(cs["Store Name"].map(_clean_shop))
+        shop_state = {k: v[0] for k, v in g["state"].unique().items() if len(v) == 1}
+        shop_pin = g["Store Pincode"].agg(lambda x: str(x.mode().iloc[0])).to_dict()
+        state_districts = {st: sorted(set(grp["district"]), key=len, reverse=True) for st, grp in pdir.groupby("state")}
+
+        def from_text(text):
+            if not isinstance(text, str) or not text.strip():
+                return None
+            t = " " + re.sub(r"[^A-Z0-9&]+", " ", text.upper()) + " "
+            found = next((st for a, st in state_alias.items() if f" {a} " in t), None) or \
+                next((st for st in state_names if f" {st.upper()} " in t), None)
+            if found:   # look for one of that state's districts too
+                dist = next((dn for dn in state_districts.get(found, []) if len(dn) >= 4 and f" {dn.upper()} " in t), None)
+                return found, dist
+            for dn in district_names:
+                if f" {dn} " in t:
+                    return districts[dn]
+            return None
+
+        def locate(hub, pincode, address, city, name):
             pins = re.findall(r"\b(\d{6})\b", " ".join(str(v) for v in (pincode, address) if isinstance(v, str)))
             for p in pins:
-                if p in pin_state:
-                    return pin_state[p]
+                if p in pin_info:
+                    st, dist = pin_info[p]
+                    return st, dist, "pincode"
             for p in pins:
                 if p[:3] in pre_state:
-                    return pre_state[p[:3]]
-            text = str(address).upper() if isinstance(address, str) else ""
-            for s in state_names:
-                if s.upper() in text:
-                    return "Punjab" if s == "Chandigarh" else s
-            return HUB_DEFAULT_STATE.get(hub, "Unknown")
+                    return pre_state[p[:3]], None, "pincode prefix"
+            for text in (address, city):
+                hit = from_text(text)
+                if hit:
+                    return hit[0], hit[1], "address"
+            if hub in HUB_DEFAULT_STATE:
+                return HUB_DEFAULT_STATE[hub], None, "hub"
+            nk = _clean_shop(name)
+            if len(nk) >= 3 and shop_state.get(nk) in hub_states.get(hub, ()):
+                info = pin_info.get(shop_pin.get(nk))
+                return shop_state[nk], (info[1] if info else None), "shop name"
+            return "Unknown", None, "unknown"
+
+        sheets = pd.read_excel(self.data_dir / TRACK_FILE, sheet_name=None, dtype=str)
+        # states each hub ships to (from kits with a known pincode), so a shop-name match can't land far away
+        hub_states = {}
+        for hub, df in sheets.items():
+            text = [" ".join(str(v) for v in row if isinstance(v, str)) for row in df.itertuples(index=False)]
+            sts = [pin_info[p][0] for t in text for p in re.findall(r"\b(\d{6})\b", t) if p in pin_info]
+            if sts:
+                vc = pd.Series(sts).value_counts()
+                hub_states[hub] = set(vc[vc >= max(2, 0.01 * len(sts))].index)
 
         rows = []
-        for hub, df in pd.read_excel(self.data_dir / TRACK_FILE, sheet_name=None, dtype=str).items():
+        for hub, df in sheets.items():
             status_cols = [col for col in df.columns if col.strip() == "Status"]
             id_cols = [col for col in df.columns if any(k in col.lower() for k in ["awb", "docket", "c/n", "barcode"])]
             if not status_cols or not id_cols:
@@ -174,13 +281,109 @@ class PowerplayData:
             df = df[df[id_cols[0]].notna()]
             pin_col = next((col for col in df.columns if "pin" in col.lower()), None)
             addr_col = next((col for col in df.columns if col.lower().startswith("address")), None)
+            name_col = next((col for col in df.columns if col.strip().lower() in ("name", "names", "recipient name")), None)
+            city_col = next((col for col in df.columns if col.lower().startswith(("city", "dest"))), None)
             for _, r in df.iterrows():
-                state = locate(hub, r.get(pin_col) if pin_col else None, r.get(addr_col) if addr_col else None)
-                rows.append({"hub": hub, "state": state, "status": _bucket(r[status_cols[0]])})
+                pin, addr = (r.get(pin_col) if pin_col else None), (r.get(addr_col) if addr_col else None)
+                name = r.get(name_col) if name_col else None
+                if not isinstance(name, str) and isinstance(addr, str):   # MP sheet: name is the first part of the address
+                    name = addr.split(",")[0]
+                city = r.get(city_col) if city_col else None
+                state, district, located_by = locate(hub, pin, addr, city, name)
+                pins = re.findall(r"\b(\d{6})\b", " ".join(str(v) for v in (pin, addr) if isinstance(v, str)))
+                rows.append({"hub": hub, "state": state, "district": district or "Unknown", "located_by": located_by, "status": _bucket(r[status_cols[0]]),
+                             "retailer": name.strip() if isinstance(name, str) else None,
+                             "address": " ".join(addr.split()) if isinstance(addr, str) else None,
+                             "pincode": pins[0] if pins else None,
+                             "city": city.strip().title() if isinstance(city, str) else None,
+                             "awb": str(r[id_cols[0]]).strip(),
+                             "kit_status": " ".join(str(r[status_cols[0]]).split()) if pd.notna(r[status_cols[0]]) else None})
         d = pd.DataFrame(rows)
+        for st in d["state"].unique():   # states that only appear in the courier sheets (e.g. Chandigarh)
+            if st not in self.state_rsm:
+                self.state_rsm[st] = STATE_RSM_ASSUMED.get(st, "Unassigned")
+                self.state_src[st] = "assumed"
         d["rsm"] = d["state"].map(self.state_rsm).fillna("Unassigned")
         d["region"] = d["state"].map(region_of)
         self.d = d
+        self._match_retailers()
+
+    # ------------------------------------------------------------ retailer activation
+    def _match_retailers(self):
+        """Link every kit retailer to the customer-file stores that are the same shop.
+
+        - 'pincode': same pincode and the same (or a containing, or a >=85% similar) store name
+        - 'name':    same store name in the same state, pincode differs or is missing (less certain)
+        Unmatched retailers have no customer registrations we can find: not activated.
+        Also links the retailer to a branding-form shop by name, for its ASM and distributor.
+        """
+        c, d, f = self.c, self.d, self.f
+        cs = c.dropna(subset=["Store Name"])
+        cs = pd.DataFrame({"nk": cs["Store Name"].map(_norm), "pin": cs["Store Pincode"].astype(str),
+                           "state": cs["state"], "key": cs["store_key"]}).drop_duplicates("key")
+        by_pin = {p: list(zip(g["nk"], g["key"])) for p, g in cs.groupby("pin")}
+        by_name_state = {k: list(g["key"]) for k, g in cs.groupby(["nk", "state"])}
+
+        form = f.assign(nk=f["Shop Name"].map(_clean_shop))
+        form = form[form["nk"].str.len() >= 3]
+        form_info = form.groupby("nk").agg(asm=("asm", lambda x: x.mode().iloc[0]),
+                                           distributor=("distributor", lambda x: x.mode().iloc[0])).to_dict("index")
+
+        keys, how, asm, dist = [], [], [], []
+        for name, pin, state in zip(d["retailer"], d["pincode"], d["state"]):
+            nk = _clean_shop(name) if isinstance(name, str) else ""
+            k, h = [], None
+            if len(nk) >= 3:
+                best = (0.0, None)
+                for snk, key in by_pin.get(pin, []) if pin else []:
+                    if snk == nk or (min(len(snk), len(nk)) >= 6 and (snk in nk or nk in snk)):
+                        k.append(key)
+                    else:
+                        r = difflib.SequenceMatcher(None, snk, nk).ratio()
+                        if r > best[0]:
+                            best = (r, key)
+                if not k and best[0] >= 0.85:
+                    k = [best[1]]
+                if k:
+                    h = "pincode"
+                elif (nk, state) in by_name_state:
+                    k, h = by_name_state[(nk, state)], "name"
+            info = form_info.get(nk, {})
+            keys.append(k); how.append(h); asm.append(info.get("asm")); dist.append(info.get("distributor"))
+        d["store_keys"], d["match"], d["branding_asm"], d["branding_distributor"] = keys, how, asm, dist
+
+    def retailers(self, filters=None):
+        """Kit retailers with their registrations in the filtered period: who is activated, who is not."""
+        c, _, d = self._filter(filters or {})
+        regs = c.groupby("store_key").size().to_dict()
+        appr = c.groupby("store_key")["approved"].sum().to_dict()
+        d = d.copy()
+        d["registrations"] = [sum(regs.get(k, 0) for k in ks) for ks in d["store_keys"]]
+        d["approved"] = [int(sum(appr.get(k, 0) for k in ks)) for ks in d["store_keys"]]
+        d["activation"] = "Not activated"
+        d.loc[(d["registrations"] > 0) & (d["match"] == "pincode"), "activation"] = "Activated"
+        d.loc[(d["registrations"] > 0) & (d["match"] == "name"), "activation"] = "Likely activated"
+        d.loc[d["retailer"].isna(), "activation"] = "Can't check"     # Assam sheet lists only the destination town
+        d["retailer"] = d["retailer"].fillna(d["city"]).fillna("—")   # Assam sheet: only the destination town is known
+        d["store_key"] = [ks[0] if ks else None for ks in d["store_keys"]]
+        cols = ["retailer", "address", "city", "pincode", "district", "state", "region", "rsm", "hub", "awb", "kit_status", "status", "located_by",
+                "branding_asm", "branding_distributor", "registrations", "approved", "activation", "match", "store_key"]
+        out = d[cols].sort_values(["activation", "status", "hub", "retailer"], kind="stable")
+
+        def summary(g):
+            act_mask = g["activation"].isin(["Activated", "Likely activated"])
+            n = len(g); act = int(act_mask.sum()); nc = int((g["activation"] == "Can't check").sum())
+            dl = g["status"] == "delivered"
+            dn = int(dl.sum()); dact = int((dl & act_mask).sum()); dnc = int((dl & (g["activation"] == "Can't check")).sum())
+            return {"kits": n, "activated": act, "not_activated": n - act - nc, "cant_check": nc,
+                    "rate": round(act / (n - nc), 4) if n - nc else None,
+                    "delivered": dn, "delivered_not_activated": dn - dact - dnc,
+                    "delivered_rate": round(dact / (dn - dnc), 4) if dn - dnc else None}
+
+        by_hub = [{"hub": h, **summary(g)} for h, g in out.groupby("hub")]
+        by_state = [{"state": s, **summary(g)} for s, g in out.groupby("state")]
+        return {"summary": summary(out), "by_hub": sorted(by_hub, key=lambda x: -x["kits"]),
+                "by_state": sorted(by_state, key=lambda x: -x["kits"]), "rows": _records(out)}
 
     # ------------------------------------------------------------ filter options
     def options(self):
@@ -239,6 +442,216 @@ class PowerplayData:
         d = by_geo(self.d)  # courier sheets have no reliable dates
         return c, fm, d
 
+    # ------------------------------------------------------------ rewards (winners + Jio Hotstar)
+    def _load_rewards(self):
+        """One row per prize slot from the reward workbook, read the way the sheet is laid out:
+        the date cell is filled only on a day's first row (later rows repeat it), a "1" in Weeks starts a new
+        week, ROI rows are lucky-draw slots, TN rows are Tamil Nadu skill-contest slots. Stops at the subtotal row."""
+        path = self.data_dir / REWARD_FILE
+        self.reward_file_found = path.exists()
+        rows = []
+        if path.exists():
+            for sheet, prize in REWARD_SHEETS:
+                raw = pd.read_excel(path, sheet_name=sheet, header=3, dtype=str).iloc[:, 1:]
+                raw.columns = [str(x).strip() for x in raw.columns]
+                col = {k.lower(): k for k in raw.columns}
+                get = lambda r, name: (str(r[col[name.lower()]]).strip() if name.lower() in col and pd.notna(r[col[name.lower()]]) else "")
+                week, date_txt = 0, ""
+                for _, r in raw.iterrows():
+                    roi, tn, dt = get(r, "ROI"), get(r, "TN"), get(r, "Dates (Mon to Sun)")
+                    num = lambda v: int(float(v)) if re.fullmatch(r"\d+(\.0)?", v) else 0
+                    if "total" in dt.lower() or (num(roi) and num(tn)):
+                        break                                   # subtotal / total rows
+                    if get(r, "Weeks"):
+                        week += 1
+                    if dt:
+                        date_txt = dt
+                    if not (num(roi) or num(tn)):
+                        continue
+                    pool = "TN" if num(tn) else "ROI"
+                    start, end = _parse_dates(date_txt)
+                    mob = re.sub(r"\D", "", get(r, "Mobile No").replace(".0", "") if get(r, "Mobile No").endswith(".0") else get(r, "Mobile No"))[-10:]
+                    campaign = start is not None and end is not None and (end - start).days > 10
+                    rows.append({
+                        "prize": prize, "pool": pool, "slots": num(roi) or num(tn),
+                        "draw": "Daily" if start == end else ("Whole campaign" if campaign else "Weekly"),
+                        "draw_label": date_txt, "draw_start": start.strftime("%Y-%m-%d") if start else None,
+                        "draw_end": end.strftime("%Y-%m-%d") if end else None,
+                        "week": None if campaign else (week or None),
+                        "mobile": mob or None, "name": get(r, "Name") or None, "email": get(r, "Email ID") or None,
+                        "store": get(r, "Store Name") or None, "store_pincode": get(r, "Store PinCode").replace(".0", "") or None,
+                        "store_city": get(r, "Store City").title() or None, "state": _state_name(get(r, "Store State")) or "Unknown",
+                        "sms_sent": (get(r, "TN (SMS Sent)") if pool == "TN" else get(r, "ROI (SMS Sent)")) in ("1", "1.0"),
+                        "address": " ".join(get(r, "Address").split()) or None,
+                        "verified": get(r, "Verified (Entered Address)") not in ("", "-"),
+                        "delivery_status": get(r, "Delivery Status (45 Business Days)") or None,
+                        "delivered": get(r, "DELIVERED") not in ("", "-", "0", "0.0"),
+                        "voucher_status": get(r, "Email with voucher sent (45 Business Days)") or None,
+                        "skill_answer": " ".join(get(r, "Skill Based Answer (TN)").split()) or None,
+                    })
+        w = pd.DataFrame(rows, columns=["prize", "pool", "slots", "draw", "draw_label", "draw_start", "draw_end", "week", "mobile",
+                                        "name", "email", "store", "store_pincode", "store_city", "state", "sms_sent", "address",
+                                        "verified", "delivery_status", "delivered", "voucher_status", "skill_answer"])
+        w["region"] = w["state"].map(region_of)
+        w["rsm"] = w["state"].map(lambda x: self.state_rsm.get(x, STATE_RSM_ASSUMED.get(x, "Unassigned")))
+        w["day"] = w["draw_end"]                              # for the date filter: when the slot was drawn
+        # week labels: first and last day of each week number across the sheets
+        wk = w.dropna(subset=["week", "draw_start"]).groupby("week").agg(a=("draw_start", "min"), b=("draw_end", "max"))
+        lab = {k: f"Week {int(k)} · {_short(v.a)} – {_short(v.b)}" for k, v in wk.iterrows()}
+        w["week_label"] = w["week"].map(lambda k: lab.get(k) if pd.notna(k) else "Whole campaign")
+        # check each winner against the customer file
+        c = self.c
+        c_mob = c["Mobile"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True).str[-10:]
+        self.c["mob10"] = c_mob
+        g = c.assign(mob10=c_mob).groupby("mob10").agg(entries=("mob10", "size"), approved_entries=("approved", "sum"),
+                                                       first_day=("day", "min"), statuses=("status", lambda x: ", ".join(sorted(set(x)))))
+        w = w.merge(g, left_on="mobile", right_index=True, how="left")
+        has = w["mobile"].notna()
+        w["bill_check"] = None
+        w.loc[has & w["entries"].isna(), "bill_check"] = "Not in customer file"
+        w.loc[has & (w["approved_entries"] > 0), "bill_check"] = "Approved"
+        w.loc[has & w["entries"].notna() & ~(w["approved_entries"] > 0), "bill_check"] = "Not approved"
+        stores = w[has].assign(k=w["store"].fillna("").map(_norm)).groupby("k")["mobile"].transform("size")
+        w["store_winners"] = 0
+        w.loc[has, "store_winners"] = stores.values
+        w["fulfilment"] = None
+        w.loc[has, "fulfilment"] = "Won"
+        w.loc[has & w["sms_sent"], "fulfilment"] = "SMS sent"
+        w.loc[has & (w["address"].notna() | w["voucher_status"].notna()), "fulfilment"] = "Details received"
+        w.loc[has & (w["verified"] | w["voucher_status"].fillna("").str.contains("verified", case=False)), "fulfilment"] = "Verified"
+        w.loc[has & w["voucher_status"].fillna("").str.contains("sent", case=False) & ~w["voucher_status"].fillna("").str.contains("yet", case=False), "fulfilment"] = "Delivered"
+        w.loc[has & w["delivered"], "fulfilment"] = "Delivered"
+        self.w = w
+
+    REWARD_STEPS = ["Won", "SMS sent", "Details received", "Verified", "Delivered"]
+    HOTSTAR_COLS = {"name": ("Name", "Name"), "mobile": ("mob10", "Mobile"), "email": ("Email", "Email"),
+                    "store": ("Store Name", "Store"), "city": ("Store City", "City"), "state": ("state", "State"),
+                    "region": ("region", "Region"), "rsm": ("rsm", "RSM"), "first_approved": ("first_approved", "First approved bill"),
+                    "approved_entries": ("approved_entries", "Approved bills"), "week": ("week_label", "Week")}
+    HOTSTAR_HEADERS = {**{k: h for k, (_, h) in HOTSTAR_COLS.items()}, "check": "Check"}
+
+    def hotstar_frame(self, filters=None):
+        """Jio Hotstar list: every customer (one per mobile) with at least one approved bill in the filtered
+        period who has NOT won earbuds, a watch or an MMT voucher."""
+        c, _, _ = self._filter(filters or {})
+        a = c[c["approved"] == 1]
+        winners = set(self.w["mobile"].dropna())
+        a = a[~a["mob10"].isin(winners)].sort_values("day")
+        g = a.groupby("mob10").agg(Name=("Name", "first"), Email=("Email", "first"), **{"Store Name": ("Store Name", "first")},
+                                   **{"Store City": ("Store City", "first")}, state=("state", "first"), region=("region", "first"),
+                                   first_approved=("day", "min"), approved_entries=("approved", "sum")).reset_index()
+        g["rsm"] = g["state"].map(lambda x: self.state_rsm.get(x, "Unassigned"))
+        weeks = self.w.dropna(subset=["week", "draw_start"]).groupby("week_label").agg(a=("draw_start", "min"), b=("draw_end", "max"))
+        def week_of(d):
+            for lab, v in weeks.iterrows():
+                if v.a <= d <= v.b:
+                    return lab
+            return "—"
+        g["week_label"] = g["first_approved"].map(week_of)
+        out = pd.DataFrame({k: g[col] for k, (col, _) in self.HOTSTAR_COLS.items()})
+        out["store"] = out["store"].fillna("").astype(str).str.strip()
+        out["city"] = out["city"].fillna("").astype(str).str.title()
+        # check before sending a code: mistyped email domains (send those by SMS)
+        dom = out["email"].fillna("").astype(str).str.split("@").str[-1].str.lower().str.strip()
+        typo = dom.isin(["gamil.com", "gamail.com", "gmil.com", "gmail.con", "gmai.com", "gmial.com", "gmail.co", "gmail.cm", "gmal.com",
+                         "gmaill.com", "gmail.om", "gimal.com", "gnail.com", "gmail.in", "yaho.com", "yahoo.con"]) | ~dom.str.contains(r"\.")
+        out["check"] = None
+        out.loc[typo, "check"] = "Email domain looks mistyped"
+        return out.sort_values(["first_approved", "state", "name"], kind="stable")
+
+    def rewards(self, filters=None):
+        filters = filters or {}
+        c, _, _ = self._filter(filters)
+        allowed = set(c["state"].unique()) if any(filters.get(k) for k in ("rsm", "asm", "state", "region")) else None
+        w = self.w
+        if allowed is not None:
+            w = w[w["state"].isin(allowed)]
+        if filters.get("start"):
+            w = w[w["draw_end"].fillna("9999") >= filters["start"]]
+        if filters.get("end"):
+            w = w[w["draw_start"].fillna("0000") <= filters["end"]]
+        allw = self.w                                       # the plan (slots) is national, not filtered by geography
+        won = w[w["mobile"].notna()]
+
+        def block(g, wg):
+            return {"planned": int(g["slots"].sum()), "awarded": int(len(wg)),
+                    "sms": int(wg["sms_sent"].sum()), **{s: int((wg["fulfilment"] == s).sum()) for s in self.REWARD_STEPS}}
+        prizes = []
+        for _, prize in REWARD_SHEETS:
+            for pool in ("ROI", "TN"):
+                g = allw[(allw["prize"] == prize) & (allw["pool"] == pool)]
+                wg = won[(won["prize"] == prize) & (won["pool"] == pool)]
+                if len(g):
+                    prizes.append({"prize": prize, "pool": pool, "draw": " / ".join(sorted(set(g["draw"]))), **block(g, wg)})
+        weeks = []
+        for lab, g in allw.groupby("week_label", sort=False):
+            g2 = won[won["week_label"] == lab]
+            weeks.append({"week": lab, "start": g["draw_start"].min(), **{
+                p: {"planned": int(g[g["prize"] == p]["slots"].sum()), "awarded": int((g2["prize"] == p).sum())} for _, p in REWARD_SHEETS}})
+        weeks.sort(key=lambda x: (x["week"] == "Whole campaign", x["start"] or ""))
+        hs = self.hotstar_frame(filters)
+        cols = ["prize", "pool", "draw", "draw_label", "draw_start", "week_label", "name", "mobile", "email", "store", "store_city",
+                "state", "region", "rsm", "bill_check", "statuses", "sms_sent", "address", "verified", "delivery_status",
+                "voucher_status", "fulfilment", "skill_answer", "store_winners"]
+        flags = {
+            "not_approved": int((won["bill_check"] == "Not approved").sum()),
+            "not_in_file": int((won["bill_check"] == "Not in customer file").sum()),
+            "multi_store": int(won[won["store_winners"] > 1]["store"].fillna("").map(_norm).nunique()),
+            "tn_no_answer": int(((won["pool"] == "TN") & won["skill_answer"].isna()).sum()),
+            "hs_email": int((hs["check"] == "Email domain looks mistyped").sum()),
+            "customer_file_last_day": self.c["day"].max(),
+        }
+        hs_by_state = hs.groupby("state").size().sort_values(ascending=False)
+        return {
+            "file_found": self.reward_file_found,
+            "summary": {"planned": int(allw["slots"].sum()), "awarded": int(len(won)), "hotstar": int(len(hs)),
+                        "approved_customers": int(c[c["approved"] == 1]["mob10"].nunique()),
+                        "winners_approved": int((won["bill_check"] == "Approved").sum()),
+                        "delivered": int((won["fulfilment"] == "Delivered").sum())},
+            "prizes": prizes, "weeks": weeks, "flags": flags, "steps": self.REWARD_STEPS,
+            "winners": _records(won[cols].sort_values(["draw_start", "prize", "pool"], kind="stable")),
+            "hotstar_by_state": [{"state": k, "count": int(v)} for k, v in hs_by_state.items()],
+            "hotstar": _records(hs),
+        }
+
+    # ------------------------------------------------------------ customer directory
+    CUSTOMER_COLS = {  # api key -> (source column, CSV header)
+        "date": ("day", "Registered on"), "name": ("Name", "Name"), "mobile": ("Mobile", "Mobile"),
+        "email": ("Email", "Email"), "store": ("Store Name", "Store"), "city": ("Store City", "City"),
+        "state": ("state", "State"), "pincode": ("Store Pincode", "Pincode"), "region": ("region", "Region"),
+        "skus": ("SKUs Purchased", "SKUs purchased"), "status": ("status", "Status"),
+        "bill_at": ("Bill Uploaded At", "Bill uploaded at"), "entries": ("entries", "Entries by this mobile"),
+    }
+    STATUSES = ["Approved", "Pending", "Rejected", "No bill"]
+
+    def customer_frame(self, filters=None, q="", status=None, sort="date", desc=True, store=None):
+        """Customers matching the dashboard filters, a free-text search, a status list and optionally one store."""
+        c, _, _ = self._filter(filters or {})
+        if store:
+            c = c[c["store_key"] == store]
+        for term in (q or "").lower().split():          # every word must match somewhere
+            c = c[c["_search"].str.contains(term, regex=False)]
+        counts = {s: int((c["status"] == s).sum()) for s in self.STATUSES}
+        if status:
+            c = c[c["status"].isin(status)]
+        src = self.CUSTOMER_COLS.get(sort, self.CUSTOMER_COLS["date"])[0]
+        keys = [src, "Bill Uploaded At"] if src != "Bill Uploaded At" else [src]
+        c = c.sort_values(keys, ascending=not desc, na_position="last", kind="stable")
+        out = pd.DataFrame({k: c[col] for k, (col, _) in self.CUSTOMER_COLS.items()})
+        out["store_key"] = c["store_key"]   # lets the page jump to "all customers of this store"
+        out["store"] = out["store"].fillna("").astype(str).str.strip()
+        out["city"] = out["city"].fillna("").astype(str).str.title()
+        return out, counts
+
+    def customers(self, filters=None, q="", status=None, sort="date", desc=True, page=1, size=50, store=None):
+        out, counts = self.customer_frame(filters, q, status, sort, desc, store)
+        size = max(1, min(int(size), 500))
+        pages = max(1, -(-len(out) // size))
+        page = max(1, min(int(page), pages))
+        rows = out.iloc[(page - 1) * size: page * size]
+        return {"total": int(len(out)), "page": page, "pages": pages, "size": size,
+                "status_counts": counts, "rows": _records(rows)}
+
     # ------------------------------------------------------------ aggregates
     def dashboard(self, filters=None):
         filters = filters or {}
@@ -272,16 +685,19 @@ class PowerplayData:
             g = c.groupby("store_key").agg(
                 city=("Store City", "first"), state=("state", "first"), registrations=("Mobile", "size"),
                 completed=("completed", "sum"), approved=("approved", "sum"), pending=("pending", "sum"),
+                not_completed=("not_completed", "sum"), rejected=("rejected", "sum"),
             ).reset_index()
             g["store"] = g["store_key"].map(names).str.title()
             g["city"] = g["city"].astype(str).str.title()
             g = g.sort_values(["registrations", "completed"], ascending=False)
         else:
-            g = pd.DataFrame(columns=["store_key", "city", "state", "registrations", "completed", "approved", "pending", "store"])
-        top = g.head(40).copy()
+            g = pd.DataFrame(columns=["store_key", "city", "state", "registrations", "completed", "approved", "pending",
+                                      "not_completed", "rejected", "store"])
+        top = g.copy()  # every store; the frontend searches, sorts and pages them
         top["rank"] = range(1, len(top) + 1)
         top["completion_rate"] = (top["completed"] / top["registrations"]).astype(float).round(4) if len(top) else []
-        stores = top[["rank", "store", "city", "state", "registrations", "completed", "approved", "pending", "completion_rate"]]
+        stores = top[["rank", "store_key", "store", "city", "state", "registrations", "completed", "not_completed", "approved",
+                      "pending", "rejected", "completion_rate"]]
 
         # store depth
         labels = ["1 registration", "2", "3–4", "5–9", "10+"]
@@ -303,16 +719,24 @@ class PowerplayData:
         dist = f.groupby(["distributor", "rsm"]).agg(audits=("Shop Name", "size"), asms=("asm", "nunique")).reset_index().sort_values("audits", ascending=False)
         rsm = asm.groupby("rsm").agg(audits=("audits", "sum"), asms=("asm", "size")).reset_index().sort_values("audits", ascending=False)
 
-        # dispatch by hub
-        disp = []
-        for hub, grp in d.groupby("hub"):
-            cnt = grp["status"].value_counts()
-            row = {"hub": hub, "shipped": int(len(grp))}
-            for k in ["delivered", "out_for_delivery", "in_transit", "failed_rto", "no_status"]:
-                row[k] = int(cnt.get(k, 0))
-            row["delivery_rate"] = round(row["delivered"] / row["shipped"], 4)
-            disp.append(row)
-        disp.sort(key=lambda r: -r["shipped"])
+        # dispatch by hub / state / district
+        def kit_rows(keys):
+            out = []
+            for key, grp in d.groupby(keys):
+                key = key if isinstance(key, tuple) else (key,)
+                cnt = grp["status"].value_counts()
+                row = dict(zip(keys, key)) | {"shipped": int(len(grp))}
+                for k in ["delivered", "out_for_delivery", "in_transit", "failed_rto", "no_status"]:
+                    row[k] = int(cnt.get(k, 0))
+                row["delivery_rate"] = round(row["delivered"] / row["shipped"], 4)
+                if "hub" not in keys:
+                    row["hubs"] = ", ".join(grp["hub"].value_counts().index)
+                out.append(row)
+            return sorted(out, key=lambda r: -r["shipped"])
+        disp = kit_rows(["hub"])
+        disp_state = kit_rows(["state"])
+        disp_district = kit_rows(["state", "district"])
+        located = d["located_by"].value_counts().to_dict() if len(d) else {}
 
         kp = {
             "registrations": int(len(c)), "unique_customers": int(c["Mobile"].nunique()),
@@ -326,6 +750,8 @@ class PowerplayData:
             "kits_shipped": int(len(d)), "kits_delivered": int((d["status"] == "delivered").sum()),
             "kits_failed": int((d["status"] == "failed_rto").sum()),
         }
+        rw = self.rewards(filters)["summary"]
+        kp["prizes_awarded"], kp["hotstar"] = rw["awarded"], rw["hotstar"]
 
         reg_days = [x for x in daily_rows if x["registrations"] is not None]
         aud_days = [x for x in daily_rows if x["branding_audits"]]
@@ -335,11 +761,28 @@ class PowerplayData:
         ten = depth[depth["bucket"] == "10+"]
         worst = min(disp, key=lambda r: r["delivery_rate"]) if disp else None
         most_rto = max(disp, key=lambda r: r["failed_rto"]) if disp else None
+        ra = self.retailers(filters)
+        rows = ra["rows"]
+        na = [r for r in rows if r["activation"] == "Not activated"]
+        nst = lambda *ss: sum(1 for r in na if r["status"] in ss)
+        target = {
+            **ra["summary"],
+            "na_on_way": nst("in_transit", "out_for_delivery"),
+            "na_in_transit": nst("in_transit"), "na_out": nst("out_for_delivery"),
+            "na_rto": nst("failed_rto"), "na_no_status": nst("no_status"),
+            "states": [{"state": x["state"], "target": x["delivered_not_activated"], "delivered": x["delivered"],
+                        "delivered_rate": x["delivered_rate"]}
+                       for x in sorted(ra["by_state"], key=lambda x: -x["delivered_not_activated"])
+                       if x["delivered_not_activated"] and x["state"] != "Unknown"][:6],
+            "hubs": [{"hub": x["hub"], "target": x["delivered_not_activated"]}
+                     for x in sorted(ra["by_hub"], key=lambda x: -x["delivered_not_activated"]) if x["delivered_not_activated"]],
+        }
         rates = {
             "completion_rate": div(kp["completed"], kp["registrations"]),
             "approval_rate": div(kp["approved"], kp["completed"]),
             "dropoff_rate": div(kp["not_completed"], kp["registrations"]),
             "kit_delivery_rate": div(kp["kits_delivered"], kp["kits_shipped"]),
+            "retailer_activation_rate": ra["summary"]["rate"],
             "pending_peak": peak_p["pending"] if peak_p else None,
             "pending_peak_day": peak_p["day"] if peak_p else None,
             "approved_on_peak": peak_p["approved"] if peak_p else None,
@@ -358,6 +801,9 @@ class PowerplayData:
             "states": _records(states), "stores": _records(stores), "store_depth": _records(depth),
             "basket": _records(basket), "asm": _records(asm), "distributors": _records(dist),
             "rsm": _records(rsm), "rsm_order": RSM_ORDER, "dispatch": disp,
+            "dispatch_state": disp_state, "dispatch_district": disp_district,
+            "dispatch_located": {k: int(v) for k, v in located.items()},
+            "retailer_target": target,
         }
 
 
