@@ -1,0 +1,536 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.pp { font-family: var(--font-anthropic-sans); color: var(--color-fg); display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.pp h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.pp h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.pp h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.pp p { margin: 0; }
+.pp-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.pp-lede { font-size: var(--cds-font-size-body); max-width: 70ch; margin-top: var(--cds-gap-sm) !important; }
+.pp-section { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.pp-grid { display: grid; gap: var(--cds-gap-md); grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.pp-tiles { display: grid; gap: var(--cds-gap-md); grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.pp-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.pp-tile .pp-val { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); line-height: 1.15; margin: var(--cds-gap-xs) 0; }
+.pp-tile .pp-lbl { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.pp-chart { position: relative; min-height: 220px; }
+.pp-chart svg { display: block; width: 100%; overflow: visible; }
+.pp-chart text, .pp-chart .tick text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+.pp-chart .domain { stroke: var(--cds-chart-axis); }
+.pp-chart .tick line { stroke: var(--cds-chart-grid); }
+.pp-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-bottom: var(--cds-gap-sm); }
+.pp-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.pp-sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.pp-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 10px; font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 5; opacity: 0; }
+.pp-tip b { color: var(--color-fg); }
+.pp-tip div { color: var(--cds-text-secondary); font-variant-numeric: tabular-nums; }
+.pp-funnel { display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-height: 150px; }
+.pp-frow { display: grid; grid-template-columns: minmax(90px, 140px) 1fr; gap: var(--cds-gap-sm); align-items: center; font-size: var(--cds-font-size-caption); }
+.pp-fbar { height: 26px; border-radius: 0 4px 4px 0; display: flex; align-items: center; padding-left: 8px; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 2px; }
+.pp-fnote { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.pp-hub { display: grid; grid-template-columns: 80px 1fr 64px; gap: var(--cds-gap-sm); align-items: center; font-size: var(--cds-font-size-caption); margin-bottom: 6px; }
+.pp-stack { display: flex; gap: 2px; height: 20px; }
+.pp-stack > div { height: 100%; min-width: 0; }
+.pp-stack > div:first-child { border-radius: 4px 0 0 4px; }
+.pp-stack > div:last-child { border-radius: 0 4px 4px 0; }
+.pp-num { text-align: right; font-variant-numeric: tabular-nums; }
+.pp-tablewrap { overflow: auto; max-height: 440px; }
+.pp table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.pp th { text-align: left; font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); border-bottom: 1px solid var(--color-border-line); padding: 6px 8px; position: sticky; top: 0; background: var(--color-panel); }
+.pp td { padding: 5px 8px; border-bottom: 1px solid var(--color-border-line); }
+.pp th.r, .pp td.r { text-align: right; }
+.pp-inbar { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; vertical-align: middle; margin-right: 6px; }
+.pp-actions { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: var(--cds-gap-sm); max-width: 80ch; }
+.pp-actions li { line-height: 1.5; }
+.pp-actions strong { font-weight: var(--cds-font-weight-medium); }
+.pp-rsm { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-md); }
+.pp-rsm > div { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm); font-size: var(--cds-font-size-caption); }
+.pp-rsm .v { font-size: var(--cds-font-size-heading); font-variant-numeric: tabular-nums; }
+.pp-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.pp details { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.pp details ul { padding-left: 1.2em; }
+</style>
+
+<div class="pp">
+  <header id="pp-header">
+    <h1>Powerplay consumer promo — command center</h1>
+    <p class="pp-sub">TechnoSport consumer promo · registrations 2–13 Dec 2026 · retailer branding audits 8–18 Dec · kit courier tracking by hub</p>
+    <p class="pp-lede">Of <b data-draw="kpi" data-source="kpis" data-field="registrations" data-row="0">—</b> registrations, <b data-draw="pct" data-source="rates" data-field="completion_rate" data-row="0">—</b> uploaded a bill and <b data-draw="pct" data-source="rates" data-field="approval_rate" data-row="0">—</b> of those were approved. Promo kits have reached <b data-draw="pct" data-source="rates" data-field="kit_delivery_rate" data-row="0">—</b> of the retailers they were shipped to.</p>
+  </header>
+
+  <section class="pp-section" id="pp-kpis">
+    <div class="pp-tiles">
+      <div class="pp-card pp-tile" id="tile-regs" data-embeddable><div class="pp-lbl">Registrations (2–13 Dec)</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="registrations" data-row="0">—</div><div class="pp-lbl"><span data-draw="kpi" data-source="kpis" data-field="unique_customers" data-row="0">—</span> unique customers</div></div>
+      <div class="pp-card pp-tile" id="tile-completed" data-embeddable><div class="pp-lbl">Bill uploaded</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="completed" data-row="0">—</div><div class="pp-lbl"><span data-draw="pct" data-source="rates" data-field="completion_rate" data-row="0">—</span> of registrations</div></div>
+      <div class="pp-card pp-tile" id="tile-approved" data-embeddable><div class="pp-lbl">Approved</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="approved" data-row="0">—</div><div class="pp-lbl"><span data-draw="pct" data-source="rates" data-field="approval_rate" data-row="0">—</span> of bills uploaded</div></div>
+      <div class="pp-card pp-tile" id="tile-pending" data-embeddable><div class="pp-lbl">Awaiting approval</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="pending" data-row="0">—</div><div class="pp-lbl"><span data-draw="kpi" data-source="kpis" data-field="rejected" data-row="0">—</span> rejected</div></div>
+      <div class="pp-card pp-tile" id="tile-stores" data-embeddable><div class="pp-lbl">Stores with a registration</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="stores" data-row="0">—</div><div class="pp-lbl">across <span data-draw="kpi" data-source="kpis" data-field="states" data-row="0">—</span> states</div></div>
+      <div class="pp-card pp-tile" id="tile-kits" data-embeddable><div class="pp-lbl">Promo kits delivered</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="kits_delivered" data-row="0">—</div><div class="pp-lbl">of <span data-draw="kpi" data-source="kpis" data-field="kits_shipped" data-row="0">—</span> shipped</div></div>
+      <div class="pp-card pp-tile" id="tile-branding" data-embeddable><div class="pp-lbl">Branding audits filed</div><div class="pp-val" data-draw="kpi" data-source="kpis" data-field="branding_audits" data-row="0">—</div><div class="pp-lbl">by <span data-draw="kpi" data-source="kpis" data-field="branding_asms" data-row="0">—</span> ASMs</div></div>
+    </div>
+  </section>
+
+  <section class="pp-section" id="pp-actions">
+    <div class="pp-card">
+      <h2>What to act on</h2>
+      <ol class="pp-actions">
+        <li><strong>Win back the bill-upload drop-off.</strong> <span data-draw="kpi" data-source="kpis" data-field="not_completed" data-row="0">—</span> registrations (<span data-draw="pct" data-source="rates" data-field="dropoff_rate" data-row="0">—</span>) never uploaded a bill. This is the biggest leak in the funnel: an SMS or WhatsApp reminder with the upload link is the cheapest lift.</li>
+        <li><strong>Clear the approval queue before rewards go out.</strong> <span data-draw="kpi" data-source="kpis" data-field="pending" data-row="0">—</span> entries are pending, and <span data-draw="kpi" data-source="rates" data-field="pending_peak" data-row="0">—</span> of them come from a single day, <span data-draw="day" data-source="rates" data-field="pending_peak_day" data-row="0">—</span>, when only <span data-draw="kpi" data-source="rates" data-field="approved_on_peak" data-row="0">—</span> were approved. Validation stalled that day.</li>
+        <li><strong>Grow the long tail of stores.</strong> <span data-draw="pct" data-source="rates" data-field="single_store_share" data-row="0">—</span> of stores have just one registration, while the <span data-draw="kpi" data-source="rates" data-field="top_stores" data-row="0">—</span> stores with 10 or more bring in <span data-draw="pct" data-source="rates" data-field="top_stores_reg_share" data-row="0">—</span> of all registrations. Counter staff at the top stores are pushing the promo; copy what they do at the 1–2 registration stores.</li>
+        <li><strong>Chase the stuck kits.</strong> <span data-draw="txt" data-source="rates" data-field="worst_hub" data-row="0">—</span> has delivered only <span data-draw="pct" data-source="rates" data-field="worst_hub_rate" data-row="0">—</span> of its kits, and <span data-draw="kpi" data-source="kpis" data-field="kits_failed" data-row="0">—</span> kits across hubs are RTO or undelivered (most at <span data-draw="txt" data-source="rates" data-field="rto_hub" data-row="0">—</span>). A retailer without a kit can't run the promo.</li>
+        <li><strong>Measure branding lift next.</strong> Branding audits peaked at <span data-draw="kpi" data-source="rates" data-field="audit_peak" data-row="0">—</span> on <span data-draw="day" data-source="rates" data-field="audit_peak_day" data-row="0">—</span>, after the last day of registration data (<span data-draw="day" data-source="rates" data-field="last_reg_day" data-row="0">—</span>). Add the customer file from 14 Dec on to see whether branded stores register more.</li>
+        <li><strong>Fix store capture.</strong> Customers type the store name, so one shop shows up under many spellings. A store dropdown or a QR code per store would make store-level incentives exact. The branding form also has <span data-draw="kpi" data-source="kpis" data-field="branding_dup_phones" data-row="0">—</span> repeated retailer phone numbers.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="pp-section" id="pp-funnel-sec">
+    <h2>Consumer funnel</h2>
+    <div class="pp-grid">
+      <div class="pp-card" id="card-funnel" data-embeddable>
+        <h3>From registration to approved reward</h3>
+        <p class="pp-sub">All registrations 2–13 Dec 2026, after duplicate rows were removed</p>
+        <div class="pp-funnel" data-draw="funnel" data-source="kpis rates" style="margin-top:12px"></div>
+      </div>
+      <div class="pp-card" id="card-basket" data-embeddable>
+        <h3>Items per bill</h3>
+        <p class="pp-sub">Registrations by number of SKUs on the bill · average <span data-draw="dec" data-source="kpis" data-field="avg_skus_per_bill" data-row="0">—</span></p>
+        <div class="pp-chart" data-draw="basket" data-source="basket" role="img" aria-label="Bar chart of registrations by SKUs per bill"></div>
+      </div>
+    </div>
+    <div class="pp-card" id="card-daily" data-embeddable>
+      <h3>Registrations per day, by outcome</h3>
+      <p class="pp-sub">Each bar is one day's registrations. A tall yellow band means approvals have not caught up.</p>
+      <div class="pp-legend">
+        <span><i class="pp-sw" style="background:var(--color-ok)"></i>Approved</span>
+        <span><i class="pp-sw" style="background:var(--color-warn)"></i>Pending</span>
+        <span><i class="pp-sw" style="background:var(--color-bad)"></i>Rejected</span>
+        <span><i class="pp-sw" style="background:var(--cds-chart-muted)"></i>No bill uploaded</span>
+      </div>
+      <div class="pp-chart" data-draw="daily" data-source="daily" style="min-height:260px" role="img" aria-label="Stacked bar chart of daily registrations split by approval outcome"></div>
+    </div>
+  </section>
+
+  <section class="pp-section" id="pp-geo">
+    <h2>Where the promo is working</h2>
+    <div class="pp-grid">
+      <div class="pp-card" id="card-states" data-embeddable>
+        <h3>States</h3>
+        <p class="pp-sub">Sorted by registrations · bill-upload rate shows how well stores convert interest into a valid entry</p>
+        <div class="pp-tablewrap">
+          <table data-source="states" data-row-key="state">
+            <thead><tr><th data-field="state">State</th><th class="r" data-field="stores">Stores</th><th data-field="registrations">Registrations</th><th class="r" data-field="regs_per_store">Per store</th><th class="r" data-field="completion_rate">Bill uploaded</th><th class="r" data-field="approved">Approved</th></tr></thead>
+            <tbody data-draw="states"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pp-card" id="card-depth" data-embeddable>
+        <h3>A few stores carry the promo</h3>
+        <p class="pp-sub">Share of stores and share of registrations, by how many registrations a store had</p>
+        <div class="pp-legend">
+          <span><i class="pp-sw" style="background:var(--cds-chart-muted)"></i>Share of stores</span>
+          <span><i class="pp-sw" data-draw="sw0"></i>Share of registrations</span>
+        </div>
+        <div class="pp-chart" data-draw="depth" data-source="depth_share" role="img" aria-label="Grouped bars comparing share of stores and share of registrations per store bucket"></div>
+      </div>
+    </div>
+    <div class="pp-card" id="card-stores" data-embeddable>
+      <h3>Top 40 stores</h3>
+      <p class="pp-sub">Store = name as typed by customers plus pincode; spellings that differ only in case or punctuation are merged</p>
+      <div class="pp-tablewrap">
+        <table data-source="stores" data-row-key="rank">
+          <thead><tr><th class="r" data-field="rank">#</th><th data-field="store">Store</th><th data-field="city">City</th><th data-field="state">State</th><th class="r" data-field="registrations">Registrations</th><th class="r" data-field="completed">Bill uploaded</th><th class="r" data-field="approved">Approved</th><th class="r" data-field="pending">Pending</th><th class="r" data-field="completion_rate">Upload rate</th></tr></thead>
+          <tbody data-draw="stores"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="pp-section" id="pp-supply">
+    <h2>Retailer readiness</h2>
+    <div class="pp-card" id="card-dispatch" data-embeddable>
+      <h3>Promo kit delivery by courier hub</h3>
+      <p class="pp-sub">Share of kits shipped from each hub, by latest courier status · right column is the share delivered</p>
+      <div class="pp-legend">
+        <span><i class="pp-sw" style="background:var(--color-ok)"></i>Delivered</span>
+        <span><i class="pp-sw" data-draw="sw0"></i>Out for delivery</span>
+        <span><i class="pp-sw" style="background:var(--color-warn)"></i>In transit</span>
+        <span><i class="pp-sw" style="background:var(--color-bad)"></i>RTO / not delivered</span>
+        <span><i class="pp-sw" style="background:var(--cds-chart-muted)"></i>No status</span>
+      </div>
+      <div data-draw="dispatch" data-source="dispatch" style="position:relative;min-height:200px"></div>
+    </div>
+    <div class="pp-card" id="card-branding-daily" data-embeddable>
+      <h3>Branding audits filed per day</h3>
+      <p class="pp-sub">Shop-front board, tent card and poster photos submitted through the Power Play offer form</p>
+      <div class="pp-chart" data-draw="audits" data-source="daily" style="min-height:200px" role="img" aria-label="Bar chart of branding audits submitted per day"></div>
+    </div>
+    <div class="pp-grid">
+      <div class="pp-card" id="card-asm" data-embeddable>
+        <h3>Audits by ASM / executive</h3>
+        <p class="pp-sub">Colored by RSM</p>
+        <div class="pp-rsm" data-draw="rsm" data-source="rsm"></div>
+        <div class="pp-chart" data-draw="asm" data-source="asm" role="img" aria-label="Horizontal bar chart of branding audits per ASM, colored by RSM"></div>
+      </div>
+      <div class="pp-card" id="card-dist" data-embeddable>
+        <h3>Audits by distributor</h3>
+        <p class="pp-sub">Distributors with few audits are where retailer branding is thinnest</p>
+        <div class="pp-tablewrap" style="max-height:760px">
+          <table data-source="distributors" data-row-key="distributor,rsm">
+            <thead><tr><th data-field="distributor">Distributor</th><th data-field="rsm">RSM</th><th data-field="audits">Audits</th><th class="r" data-field="asms">ASMs</th></tr></thead>
+            <tbody data-draw="dist"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <details id="pp-notes">
+    <summary>How these numbers are worked out</summary>
+    <ul>
+      <li><b>Registration</b>: one row in the consumer promo customer file (2–13 Dec), after duplicate rows were removed. One customer can register more than once.</li>
+      <li><b>Bill uploaded</b>: the customer finished the entry by uploading a bill. <b>Approved / pending / rejected</b> apply only to these.</li>
+      <li><b>Store</b>: the store name customers typed plus its pincode, so the count runs higher than the true number of shops. The source workbook's own merge of spellings gives about 3,030.</li>
+      <li><b>Kit status</b>: latest courier status on each hub's sheet. In transit includes received or at destination, accepted and pickup rescheduled; RTO / not delivered includes undelivered and incomplete address. Distributor shipments listed beside some hubs are left out.</li>
+      <li><b>Branding audit</b>: one Power Play offer form response with shop-front, tent card and poster photos.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+window.PP = (function () {
+  const fmt = d3.format(',');
+  const pct = d3.format('.0%');
+  const day = d3.utcFormat('%d %b');
+  const parse = d3.utcParse('%Y-%m-%d');
+  function ok(el, ids, table) {
+    const ss = ids.map((i) => dash.data(i));
+    if (ss.every((s) => s.status === 'ok')) { el.classList.remove('dash-skeleton'); return ss.map((s) => s.data); }
+    const failed = ss.some((s) => s.status === 'error');
+    if (ss.some((s) => s.status === 'loading')) el.classList.add('dash-skeleton'); else el.classList.remove('dash-skeleton');
+    if (table) el.replaceChildren(); else el.textContent = failed ? '' : '—';
+    if (failed) {
+      const m = document.createElement(table ? 'tr' : 'span');
+      if (table) { const td = document.createElement('td'); td.className = 'pp-err'; td.textContent = 'This data failed to load.'; td.colSpan = 9; m.append(td); }
+      else { m.className = 'pp-err'; m.textContent = 'This data failed to load.'; }
+      el.append(m);
+    }
+    return null;
+  }
+  function tip(el) {
+    const t = document.createElement('div'); t.className = 'pp-tip'; el.append(t);
+    return {
+      show(ev, title, lines) {
+        const b = document.createElement('b'); b.textContent = title;
+        t.replaceChildren(b, ...lines.map((l) => { const d = document.createElement('div'); d.textContent = l; return d; }));
+        t.style.opacity = 1;
+        const r = el.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+        if (x + t.offsetWidth > el.clientWidth) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.style.opacity = 0; }
+    };
+  }
+  return { fmt, pct, day, parse, ok, tip };
+})();
+
+// ---------- calcs ----------
+dash.calc('rates', {
+  title: 'Promo rates and findings',
+  description: 'Shares and standout values worked out from the totals, daily, store-depth and dispatch datasets.',
+  inputs: ['kpis', 'daily', 'store_depth', 'dispatch'],
+  fn: (kpis, daily, depth, dispatch) => {
+    const k = kpis[0];
+    const regDays = daily.filter((d) => d.registrations != null);
+    const peakPend = regDays.reduce((a, b) => (b.pending > a.pending ? b : a));
+    const peakAud = daily.reduce((a, b) => (b.branding_audits > a.branding_audits ? b : a));
+    const totStores = d3.sum(depth, (d) => d.stores), totRegs = d3.sum(depth, (d) => d.registrations);
+    const single = depth.find((d) => d.bucket === '1 registration');
+    const top = depth.find((d) => d.bucket === '10+');
+    const worst = dispatch.reduce((a, b) => (b.delivery_rate < a.delivery_rate ? b : a));
+    const rto = dispatch.reduce((a, b) => (b.failed_rto > a.failed_rto ? b : a));
+    return [{
+      completion_rate: k.completed / k.registrations,
+      approval_rate: k.approved / k.completed,
+      dropoff_rate: k.not_completed / k.registrations,
+      kit_delivery_rate: k.kits_delivered / k.kits_shipped,
+      pending_peak: peakPend.pending, pending_peak_day: peakPend.day, approved_on_peak: peakPend.approved,
+      audit_peak: peakAud.branding_audits, audit_peak_day: peakAud.day,
+      last_reg_day: regDays[regDays.length - 1].day,
+      single_store_share: single.stores / totStores,
+      top_stores: top.stores, top_stores_reg_share: top.registrations / totRegs,
+      worst_hub: worst.hub, worst_hub_rate: worst.delivery_rate,
+      rto_hub: rto.hub
+    }];
+  }
+});
+dash.calc('depth_share', {
+  title: 'Store depth shares',
+  description: 'Each store bucket as a share of all stores and of all registrations.',
+  inputs: ['store_depth'],
+  fn: (depth) => {
+    const s = d3.sum(depth, (d) => d.stores), r = d3.sum(depth, (d) => d.registrations);
+    return depth.map((d) => ({ bucket: d.bucket, store_share: d.stores / s, reg_share: d.registrations / r }));
+  }
+});
+dash.calc('rsm', {
+  title: 'Branding audits by RSM',
+  description: 'ASM audit counts added up per RSM.',
+  inputs: ['asm'],
+  fn: (asm) => d3.rollups(asm, (v) => ({ audits: d3.sum(v, (d) => d.audits), asms: v.length }), (d) => d.rsm)
+    .map(([rsm, v]) => ({ rsm, ...v })).sort((a, b) => b.audits - a.audits)
+});
+
+// ---------- small value drawings ----------
+function valDraw(name, f) {
+  dash.draw(name, (el) => {
+    const src = el.dataset.source, field = el.dataset.field;
+    const s = dash.data(src);
+    if (s.status !== 'ok' || !s.data || !s.data[0]) { el.textContent = '—'; if (s.status !== 'loading') el.classList.remove('dash-skeleton'); return; }
+    el.classList.remove('dash-skeleton');
+    el.textContent = f(s.data[0][field]);
+  });
+}
+valDraw('kpi', (v) => PP.fmt(v));
+valDraw('pct', (v) => PP.pct(v));
+valDraw('dec', (v) => d3.format('.1f')(v));
+valDraw('txt', (v) => String(v));
+valDraw('day', (v) => PP.day(PP.parse(v)));
+dash.draw('sw0', (el) => { el.style.background = dash.colors[0]; });
+</script>
+
+<script>
+// ---------- funnel ----------
+dash.draw('funnel', (el) => {
+  const r = PP.ok(el, ['kpis', 'rates']); if (!r) return;
+  const k = r[0][0];
+  const steps = [
+    { label: 'Registered', field: 'registrations', v: k.registrations, color: dash.colors[0] },
+    { label: 'Bill uploaded', field: 'completed', v: k.completed, color: dash.colors[0] },
+    { label: 'Approved', field: 'approved', v: k.approved, color: 'var(--color-ok)' }
+  ];
+  el.replaceChildren();
+  for (const s of steps) {
+    const row = document.createElement('div'); row.className = 'pp-frow';
+    const lab = document.createElement('div'); lab.textContent = s.label;
+    const bar = document.createElement('div'); bar.className = 'pp-fbar';
+    bar.style.width = (100 * s.v / k.registrations) + '%'; bar.style.background = s.color;
+    const v = document.createElement('span'); v.textContent = PP.fmt(s.v);
+    v.dataset.source = 'kpis'; v.dataset.field = s.field; v.dataset.row = '0';
+    bar.append(v); row.append(lab, bar); el.append(row);
+  }
+  const n = document.createElement('p'); n.className = 'pp-fnote';
+  const a = document.createElement('span'); a.textContent = PP.fmt(k.not_completed); a.dataset.source = 'kpis'; a.dataset.field = 'not_completed'; a.dataset.row = '0';
+  const b = document.createElement('span'); b.textContent = PP.fmt(k.pending); b.dataset.source = 'kpis'; b.dataset.field = 'pending'; b.dataset.row = '0';
+  const c = document.createElement('span'); c.textContent = PP.fmt(k.rejected); c.dataset.source = 'kpis'; c.dataset.field = 'rejected'; c.dataset.row = '0';
+  n.append('Lost along the way: ', a, ' never uploaded a bill, ', b, ' are still pending and ', c, ' were rejected.');
+  el.append(n);
+});
+
+// ---------- basket ----------
+dash.draw('basket', (el) => {
+  const r = PP.ok(el, ['basket']); if (!r) return;
+  const data = r[0];
+  el.replaceChildren();
+  const W = el.clientWidth || 320, H = 200, m = { t: 18, r: 4, b: 26, l: 40 };
+  const x = d3.scaleBand().domain(data.map((d) => d.skus_per_bill)).range([m.l, W - m.r]).padding(0.25);
+  const y = d3.scaleLinear().domain([0, d3.max(data, (d) => d.registrations)]).nice().range([H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Registrations by SKUs per bill');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r)).tickFormat(d3.format('~s'))).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0).tickPadding(8));
+  const tp = PP.tip(el);
+  svg.append('g').selectAll('path').data(data).join('path')
+    .attr('d', (d) => { const x0 = x(d.skus_per_bill), w = x.bandwidth(), y0 = y(d.registrations), h = y(0) - y0, rr = Math.min(4, w / 2, h); return `M${x0},${y(0)}V${y0 + rr}Q${x0},${y0} ${x0 + rr},${y0}H${x0 + w - rr}Q${x0 + w},${y0} ${x0 + w},${y0 + rr}V${y(0)}Z`; })
+    .style('fill', dash.colors[0])
+    .on('pointermove', (ev, d) => tp.show(ev, d.skus_per_bill + ' SKUs on the bill', [PP.fmt(d.registrations) + ' registrations']))
+    .on('pointerleave', () => tp.hide());
+});
+
+// ---------- daily stacked ----------
+dash.draw('daily', (el) => {
+  const r = PP.ok(el, ['daily']); if (!r) return;
+  const data = r[0].filter((d) => d.registrations != null);
+  el.replaceChildren();
+  const keys = [['approved', 'Approved', 'var(--color-ok)'], ['pending', 'Pending', 'var(--color-warn)'], ['rejected', 'Rejected', 'var(--color-bad)'], ['not_completed', 'No bill uploaded', 'var(--cds-chart-muted)']];
+  const W = el.clientWidth || 600, H = 250, m = { t: 10, r: 4, b: 26, l: 40 };
+  const x = d3.scaleBand().domain(data.map((d) => d.day)).range([m.l, W - m.r]).padding(0.2);
+  const y = d3.scaleLinear().domain([0, d3.max(data, (d) => d.registrations)]).nice().range([H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Daily registrations by outcome');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r))).call((g) => g.select('.domain').remove());
+  const every = W < 480 ? 3 : W < 700 ? 2 : 1;
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickFormat((d, i) => (i % every ? '' : PP.day(PP.parse(d)))));
+  const stack = d3.stack().keys(keys.map((k) => k[0]))(data);
+  stack.forEach((layer, i) => {
+    svg.append('g').selectAll('rect').data(layer).join('rect')
+      .attr('x', (d) => x(d.data.day)).attr('width', x.bandwidth())
+      .attr('y', (d) => y(d[1]) + (i ? 0 : 0)).attr('height', (d) => Math.max(0, y(d[0]) - y(d[1]) - (d[1] - d[0] > 0 ? 2 : 0)))
+      .attr('rx', i === stack.length - 1 ? 3 : 0)
+      .style('fill', keys[i][2]);
+  });
+  const tp = PP.tip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect')
+    .attr('x', (d) => x(d.day) - x.step() * x.padding() / 2).attr('width', x.step()).attr('y', m.t).attr('height', H - m.t - m.b)
+    .style('fill', 'transparent')
+    .on('pointermove', (ev, d) => tp.show(ev, PP.day(PP.parse(d.day)) + ' · ' + PP.fmt(d.registrations) + ' registrations', keys.map((k) => k[1] + ': ' + PP.fmt(d[k[0]]))))
+    .on('pointerleave', () => tp.hide());
+});
+
+// ---------- branding audits per day ----------
+dash.draw('audits', (el) => {
+  const r = PP.ok(el, ['daily']); if (!r) return;
+  const data = r[0].filter((d) => d.branding_audits > 0);
+  el.replaceChildren();
+  const W = el.clientWidth || 600, H = 190, m = { t: 18, r: 4, b: 26, l: 40 };
+  const x = d3.scaleBand().domain(data.map((d) => d.day)).range([m.l, W - m.r]).padding(0.25);
+  const y = d3.scaleLinear().domain([0, d3.max(data, (d) => d.branding_audits)]).nice().range([H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Branding audits per day');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r))).call((g) => g.select('.domain').remove());
+  const every = W < 420 ? 2 : 1;
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickFormat((d, i) => (i % every ? '' : PP.day(PP.parse(d)))));
+  const tp = PP.tip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect')
+    .attr('x', (d) => x(d.day)).attr('width', x.bandwidth()).attr('y', (d) => y(d.branding_audits)).attr('height', (d) => y(0) - y(d.branding_audits)).attr('rx', 3)
+    .style('fill', dash.colors[0])
+    .on('pointermove', (ev, d) => tp.show(ev, PP.day(PP.parse(d.day)), [PP.fmt(d.branding_audits) + ' audits filed']))
+    .on('pointerleave', () => tp.hide());
+  if (x.bandwidth() > 22) svg.append('g').selectAll('text').data(data).join('text')
+    .attr('x', (d) => x(d.day) + x.bandwidth() / 2).attr('y', (d) => y(d.branding_audits) - 4).attr('text-anchor', 'middle').text((d) => d.branding_audits);
+});
+</script>
+
+<script>
+// ---------- states table ----------
+dash.draw('states', (tb) => {
+  const r = PP.ok(tb, ['states'], true); if (!r) return;
+  const data = r[0], max = d3.max(data, (d) => d.registrations);
+  tb.replaceChildren(...data.map((d) => {
+    const tr = document.createElement('tr');
+    const cell = (v, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = v; return td; };
+    const reg = document.createElement('td');
+    const bar = document.createElement('i'); bar.className = 'pp-inbar'; bar.style.width = Math.max(2, 80 * d.registrations / max) + 'px'; bar.style.background = dash.colors[0];
+    reg.append(bar, PP.fmt(d.registrations));
+    tr.append(cell(d.state), cell(PP.fmt(d.stores), 'r'), reg, cell(d.regs_per_store.toFixed(1), 'r'), cell(PP.pct(d.completion_rate), 'r'), cell(PP.fmt(d.approved), 'r'));
+    return tr;
+  }));
+});
+
+// ---------- store depth ----------
+dash.draw('depth', (el) => {
+  const r = PP.ok(el, ['depth_share']); if (!r) return;
+  const data = r[0];
+  el.replaceChildren();
+  const W = el.clientWidth || 320, row = 44, m = { t: 4, r: 44, b: 4, l: 104 };
+  const H = m.t + m.b + row * data.length;
+  const y = d3.scaleBand().domain(data.map((d) => d.bucket)).range([m.t, H - m.b]).padding(0.18);
+  const x = d3.scaleLinear().domain([0, d3.max(data, (d) => Math.max(d.store_share, d.reg_share))]).range([m.l, W - m.r]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Share of stores vs share of registrations by store bucket');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0).tickPadding(8)).call((g) => g.select('.domain').remove());
+  const hb = y.bandwidth() / 2 - 1;
+  const series = [['store_share', 'Share of stores', 'var(--cds-chart-muted)', 0], ['reg_share', 'Share of registrations', dash.colors[0], hb + 2]];
+  const tp = PP.tip(el);
+  for (const [k, label, color, off] of series) {
+    const g = svg.append('g');
+    g.selectAll('rect').data(data).join('rect')
+      .attr('x', m.l).attr('y', (d) => y(d.bucket) + off).attr('height', hb).attr('width', (d) => Math.max(1, x(d[k]) - m.l)).attr('rx', 3)
+      .style('fill', color)
+      .on('pointermove', (ev, d) => tp.show(ev, d.bucket === '1 registration' ? 'Stores with 1 registration' : 'Stores with ' + d.bucket + ' registrations', ['Share of stores: ' + PP.pct(d.store_share), 'Share of registrations: ' + PP.pct(d.reg_share)]))
+      .on('pointerleave', () => tp.hide());
+    g.selectAll('text').data(data).join('text').attr('x', (d) => x(d[k]) + 4).attr('y', (d) => y(d.bucket) + off + hb / 2).attr('dy', '0.35em').text((d) => PP.pct(d[k]));
+  }
+});
+
+// ---------- top stores ----------
+dash.draw('stores', (tb) => {
+  const r = PP.ok(tb, ['stores'], true); if (!r) return;
+  tb.replaceChildren(...r[0].map((d) => {
+    const tr = document.createElement('tr');
+    const cell = (v, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = v; return td; };
+    tr.append(cell(d.rank, 'r'), cell(d.store), cell(d.city), cell(d.state), cell(PP.fmt(d.registrations), 'r'), cell(PP.fmt(d.completed), 'r'), cell(PP.fmt(d.approved), 'r'), cell(PP.fmt(d.pending), 'r'), cell(PP.pct(d.completion_rate), 'r'));
+    return tr;
+  }));
+});
+</script>
+
+<script>
+// ---------- dispatch by hub ----------
+dash.draw('dispatch', (el) => {
+  const r = PP.ok(el, ['dispatch']); if (!r) return;
+  el.replaceChildren();
+  const segs = [['delivered', 'Delivered', 'var(--color-ok)'], ['out_for_delivery', 'Out for delivery', dash.colors[0]], ['in_transit', 'In transit', 'var(--color-warn)'], ['failed_rto', 'RTO / not delivered', 'var(--color-bad)'], ['no_status', 'No status', 'var(--cds-chart-muted)']];
+  const tp = PP.tip(el);
+  for (const d of r[0]) {
+    const row = document.createElement('div'); row.className = 'pp-hub';
+    const lab = document.createElement('div');
+    const nm = document.createElement('div'); nm.textContent = d.hub;
+    const sh = document.createElement('div'); sh.className = 'pp-sub'; sh.textContent = PP.fmt(d.shipped) + ' kits';
+    lab.append(nm, sh);
+    const st = document.createElement('div'); st.className = 'pp-stack';
+    for (const [k, label, color] of segs) {
+      if (!d[k]) continue;
+      const s = document.createElement('div'); s.style.flex = String(d[k]); s.style.background = color;
+      s.addEventListener('pointermove', (ev) => tp.show(ev, d.hub + ' · ' + label, [PP.fmt(d[k]) + ' of ' + PP.fmt(d.shipped) + ' kits (' + PP.pct(d[k] / d.shipped) + ')']));
+      s.addEventListener('pointerleave', () => tp.hide());
+      st.append(s);
+    }
+    const v = document.createElement('div'); v.className = 'pp-num'; v.textContent = PP.pct(d.delivery_rate);
+    v.dataset.source = 'dispatch'; v.dataset.field = 'delivery_rate'; v.dataset.where = 'hub=' + encodeURIComponent(d.hub);
+    if (d.delivery_rate < 0.7) v.style.color = 'var(--color-bad)';
+    row.append(lab, st, v); el.append(row);
+  }
+});
+
+// ---------- RSM tiles ----------
+dash.draw('rsm', (el) => {
+  const r = PP.ok(el, ['rsm']); if (!r) return;
+  const order = ['Amit', 'Akhilesh', 'Prabhakar', 'Samarpan'];
+  el.replaceChildren(...r[0].map((d) => {
+    const box = document.createElement('div');
+    const n = document.createElement('div');
+    const sw = document.createElement('i'); sw.className = 'pp-sw'; sw.style.background = dash.colors[Math.max(0, order.indexOf(d.rsm)) % dash.colors.length]; sw.style.marginRight = '6px';
+    n.append(sw, d.rsm);
+    const v = document.createElement('div'); v.className = 'v'; v.textContent = PP.fmt(d.audits);
+    v.dataset.source = 'rsm'; v.dataset.field = 'audits'; v.dataset.where = 'rsm=' + encodeURIComponent(d.rsm);
+    const s = document.createElement('div'); s.className = 'pp-sub'; s.textContent = d.asms + ' ASMs';
+    box.append(n, v, s); return box;
+  }));
+});
+
+// ---------- ASM bars ----------
+dash.draw('asm', (el) => {
+  const r = PP.ok(el, ['asm']); if (!r) return;
+  const data = r[0];
+  const order = ['Amit', 'Akhilesh', 'Prabhakar', 'Samarpan'];
+  const col = (rsm) => dash.colors[Math.max(0, order.indexOf(rsm)) % dash.colors.length];
+  el.replaceChildren();
+  const W = el.clientWidth || 340, row = 20, m = { t: 2, r: 30, b: 2, l: 150 };
+  const H = m.t + m.b + row * data.length;
+  const y = d3.scaleBand().domain(data.map((d) => d.asm)).range([m.t, H - m.b]).padding(0.2);
+  const x = d3.scaleLinear().domain([0, d3.max(data, (d) => d.audits)]).range([m.l, W - m.r]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Branding audits per ASM');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0).tickPadding(6).tickFormat((d) => (d.length > 22 ? d.slice(0, 21) + '…' : d))).call((g) => g.select('.domain').remove());
+  const tp = PP.tip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect')
+    .attr('x', m.l).attr('y', (d) => y(d.asm)).attr('height', y.bandwidth()).attr('width', (d) => x(d.audits) - m.l).attr('rx', 3)
+    .style('fill', (d) => col(d.rsm))
+    .on('pointermove', (ev, d) => tp.show(ev, d.asm, ['RSM: ' + d.rsm, PP.fmt(d.audits) + ' audits over ' + d.active_days + ' days', d.distributors + ' distributor' + (d.distributors > 1 ? 's' : '')]))
+    .on('pointerleave', () => tp.hide());
+  svg.append('g').selectAll('text').data(data).join('text').attr('x', (d) => x(d.audits) + 4).attr('y', (d) => y(d.asm) + y.bandwidth() / 2).attr('dy', '0.35em').text((d) => d.audits);
+});
+
+// ---------- distributors ----------
+dash.draw('dist', (tb) => {
+  const r = PP.ok(tb, ['distributors'], true); if (!r) return;
+  const data = r[0], max = d3.max(data, (d) => d.audits);
+  tb.replaceChildren(...data.map((d) => {
+    const tr = document.createElement('tr'); tr.dataset.key = encodeURIComponent(d.distributor) + ',' + encodeURIComponent(d.rsm);
+    const cell = (v, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = v; return td; };
+    const a = document.createElement('td');
+    const bar = document.createElement('i'); bar.className = 'pp-inbar'; bar.style.width = Math.max(2, 70 * d.audits / max) + 'px'; bar.style.background = dash.colors[0];
+    a.append(bar, PP.fmt(d.audits));
+    tr.append(cell(d.distributor), cell(d.rsm), a, cell(d.asms, 'r'));
+    return tr;
+  }));
+});
+</script>

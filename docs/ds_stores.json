@@ -1,0 +1,1 @@
+{"title": "Top 40 stores", "description": "Stores with the most registrations, keyed by typed name and pincode.", "source": {"kind": "file", "url": "/_blob/3f1dffd030146316dbbfb23103a29c3b", "name": "stores.json", "format": "json"}, "updated": {"at": "2026-12-18T05:27:27Z", "by": "Claude (build_data.py)"}}

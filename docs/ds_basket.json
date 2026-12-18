@@ -1,0 +1,1 @@
+{"title": "SKUs per bill", "description": "Registrations by number of SKUs on the uploaded bill.", "source": {"kind": "file", "url": "/_blob/5dd75b08e2f1f86f066de44ea3157827", "name": "basket.json", "format": "json"}, "updated": {"at": "2026-12-18T05:27:27Z", "by": "Claude (build_data.py)"}}

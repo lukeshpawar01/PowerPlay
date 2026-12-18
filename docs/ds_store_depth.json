@@ -1,0 +1,1 @@
+{"title": "Stores by registration count", "description": "How many stores had 1, 2, 3–4, 5–9 or 10+ registrations.", "source": {"kind": "file", "url": "/_blob/de6afae322f3364a8e0c1a177dc39806", "name": "store_depth.json", "format": "json"}, "updated": {"at": "2026-12-18T05:27:27Z", "by": "Claude (build_data.py)"}}
