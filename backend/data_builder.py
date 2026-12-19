@@ -103,6 +103,11 @@ def _state_name(s):
     return s.title() if s.isupper() else s   # keep the customer file's spellings (e.g. "Chattisgarh")
 
 
+def _title(series):
+    """Title case that leaves apostrophes alone: "BROTHER'S HUB" -> "Brother's Hub" (str.title gives "Brother'S")."""
+    return series.str.replace(r"[^\W\d_]+(?:'[^\W\d_]+)?", lambda m: m.group(0).capitalize(), regex=True)
+
+
 def _clean_shop(name):
     """Shop name for matching: drop '(TOWN)' suffixes and ' - town' tails, then normalise."""
     if not isinstance(name, str):
@@ -155,6 +160,10 @@ class PowerplayData:
         txt = lambda col: c[col].fillna("").astype(str)
         c["_search"] = (txt("Name") + " " + txt("Mobile") + " " + txt("Email") + " " + txt("Store Name") + " "
                         + txt("Store City") + " " + txt("Store Pincode") + " " + c["state"]).str.lower()
+        # display name per store: its most common spelling (computed once; the same for every filter)
+        nm = c.dropna(subset=["Store Name"]).assign(n=lambda x: x["Store Name"].astype(str).str.strip())
+        top = nm.groupby(["store_key", "n"]).size().reset_index(name="k").sort_values(["store_key", "k", "n"], ascending=[True, False, True])
+        self.store_names = top.drop_duplicates("store_key").set_index("store_key")["n"]
         self.c = c
 
     def _load_form(self):
@@ -163,7 +172,7 @@ class PowerplayData:
         f = f.dropna(subset=["Shop Name"]).copy()
         f["day"] = f["Timestamp"].dt.strftime("%Y-%m-%d")
         f["asm"] = f["Asm /Executive"].astype(str).str.replace('"', "").str.strip().str.title()
-        f["distributor"] = f["Under Which Distributor"].astype(str).str.strip().str.title()
+        f["distributor"] = _title(f["Under Which Distributor"].astype(str).str.strip().str.lower())
         f["rsm"] = f["RSM"].astype(str).str.strip().str.title()
         self.f = f
 
@@ -285,6 +294,10 @@ class PowerplayData:
             city_col = next((col for col in df.columns if col.lower().startswith(("city", "dest"))), None)
             for _, r in df.iterrows():
                 pin, addr = (r.get(pin_col) if pin_col else None), (r.get(addr_col) if addr_col else None)
+                if isinstance(addr, str):   # Punjab / MP sheets carry the word "null" for empty address parts
+                    addr = re.sub(r"\s*,\s*", ", ", re.sub(r"(^|,)\s*null\s*(?=,|$)", r"\1", addr, flags=re.I))
+                    addr = re.sub(r"\s+null\b", "", addr, flags=re.I)            # "... GIDDERBAHA null null GIDDARBHA ..."
+                    addr = re.sub(r"(,\s*)+", ", ", addr).strip(" ,") or None
                 name = r.get(name_col) if name_col else None
                 if not isinstance(name, str) and isinstance(addr, str):   # MP sheet: name is the first part of the address
                     name = addr.split(",")[0]
@@ -292,7 +305,7 @@ class PowerplayData:
                 state, district, located_by = locate(hub, pin, addr, city, name)
                 pins = re.findall(r"\b(\d{6})\b", " ".join(str(v) for v in (pin, addr) if isinstance(v, str)))
                 rows.append({"hub": hub, "state": state, "district": district or "Unknown", "located_by": located_by, "status": _bucket(r[status_cols[0]]),
-                             "retailer": name.strip() if isinstance(name, str) else None,
+                             "retailer": name.replace("\\", "").strip() if isinstance(name, str) else None,
                              "address": " ".join(addr.split()) if isinstance(addr, str) else None,
                              "pincode": pins[0] if pins else None,
                              "city": city.strip().title() if isinstance(city, str) else None,
@@ -499,6 +512,7 @@ class PowerplayData:
         wk = w.dropna(subset=["week", "draw_start"]).groupby("week").agg(a=("draw_start", "min"), b=("draw_end", "max"))
         lab = {k: f"Week {int(k)} · {_short(v.a)} – {_short(v.b)}" for k, v in wk.iterrows()}
         w["week_label"] = w["week"].map(lambda k: lab.get(k) if pd.notna(k) else "Whole campaign")
+        self.day_week = {d.strftime("%Y-%m-%d"): lab[k] for k, v in wk.iterrows() for d in pd.date_range(v.a, v.b)}
         # check each winner against the customer file
         c = self.c
         c_mob = c["Mobile"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True).str[-10:]
@@ -541,16 +555,10 @@ class PowerplayData:
                                    **{"Store City": ("Store City", "first")}, state=("state", "first"), region=("region", "first"),
                                    first_approved=("day", "min"), approved_entries=("approved", "sum")).reset_index()
         g["rsm"] = g["state"].map(lambda x: self.state_rsm.get(x, "Unassigned"))
-        weeks = self.w.dropna(subset=["week", "draw_start"]).groupby("week_label").agg(a=("draw_start", "min"), b=("draw_end", "max"))
-        def week_of(d):
-            for lab, v in weeks.iterrows():
-                if v.a <= d <= v.b:
-                    return lab
-            return "—"
-        g["week_label"] = g["first_approved"].map(week_of)
+        g["week_label"] = g["first_approved"].map(self.day_week).fillna("—")
         out = pd.DataFrame({k: g[col] for k, (col, _) in self.HOTSTAR_COLS.items()})
         out["store"] = out["store"].fillna("").astype(str).str.strip()
-        out["city"] = out["city"].fillna("").astype(str).str.title()
+        out["city"] = _title(out["city"].fillna("").astype(str).str.lower())
         # check before sending a code: mistyped email domains (send those by SMS)
         dom = out["email"].fillna("").astype(str).str.split("@").str[-1].str.lower().str.strip()
         typo = dom.isin(["gamil.com", "gamail.com", "gmil.com", "gmail.con", "gmai.com", "gmial.com", "gmail.co", "gmail.cm", "gmal.com",
@@ -562,7 +570,16 @@ class PowerplayData:
     def rewards(self, filters=None):
         filters = filters or {}
         c, _, _ = self._filter(filters)
-        allowed = set(c["state"].unique()) if any(filters.get(k) for k in ("rsm", "asm", "state", "region")) else None
+        geo = {k: filters.get(k) for k in ("rsm", "asm", "state", "region")}
+        allowed = None
+        if any(geo.values()):     # states in the chosen territory, whatever the dates (a state may have no registrations that day)
+            gc, _, _ = self._filter(geo)
+            terr = set(gc["state"].unique())
+            # winners' states that are not in the customer file: keep them when the territory rules allow it
+            rsm_ok = lambda st: not geo["rsm"] or self.state_rsm.get(st, STATE_RSM_ASSUMED.get(st)) in geo["rsm"]
+            extra = {st for st in self.w["state"].unique() if st not in self.state_rsm and rsm_ok(st)
+                     and (not geo["state"] or st in geo["state"]) and (not geo["region"] or region_of(st) in geo["region"]) and not geo["asm"]}
+            allowed = terr | extra
         w = self.w
         if allowed is not None:
             w = w[w["state"].isin(allowed)]
@@ -640,7 +657,7 @@ class PowerplayData:
         out = pd.DataFrame({k: c[col] for k, (col, _) in self.CUSTOMER_COLS.items()})
         out["store_key"] = c["store_key"]   # lets the page jump to "all customers of this store"
         out["store"] = out["store"].fillna("").astype(str).str.strip()
-        out["city"] = out["city"].fillna("").astype(str).str.title()
+        out["city"] = _title(out["city"].fillna("").astype(str).str.lower())
         return out, counts
 
     def customers(self, filters=None, q="", status=None, sort="date", desc=True, page=1, size=50, store=None):
@@ -680,15 +697,14 @@ class PowerplayData:
 
         # stores
         if len(c):
-            names = c.groupby("store_key")["Store Name"].agg(
-                lambda x: str(x.dropna().mode().iloc[0]).strip() if x.notna().any() else "(no name)")
+            names = self.store_names
             g = c.groupby("store_key").agg(
                 city=("Store City", "first"), state=("state", "first"), registrations=("Mobile", "size"),
                 completed=("completed", "sum"), approved=("approved", "sum"), pending=("pending", "sum"),
                 not_completed=("not_completed", "sum"), rejected=("rejected", "sum"),
             ).reset_index()
-            g["store"] = g["store_key"].map(names).str.title()
-            g["city"] = g["city"].astype(str).str.title()
+            g["store"] = _title(g["store_key"].map(names).fillna("(no name)").str.lower())
+            g["city"] = _title(g["city"].astype(str).str.lower())
             g = g.sort_values(["registrations", "completed"], ascending=False)
         else:
             g = pd.DataFrame(columns=["store_key", "city", "state", "registrations", "completed", "approved", "pending",
@@ -720,19 +736,26 @@ class PowerplayData:
         rsm = asm.groupby("rsm").agg(audits=("audits", "sum"), asms=("asm", "size")).reset_index().sort_values("audits", ascending=False)
 
         # dispatch by hub / state / district
+        KIT_STATUSES = ["delivered", "out_for_delivery", "in_transit", "failed_rto", "no_status"]
+
         def kit_rows(keys):
+            if not len(d):
+                return []
+            t = pd.crosstab([d[k] for k in keys], d["status"]).reindex(columns=KIT_STATUSES, fill_value=0)
+            t["shipped"] = t.sum(axis=1)
+            t["delivery_rate"] = (t["delivered"] / t["shipped"]).round(4)
+            if "hub" not in keys:   # hubs that shipped there, biggest first
+                h = d.groupby(keys + ["hub"]).size().reset_index(name="n").sort_values(keys + ["n"], ascending=[True] * len(keys) + [False])
+                t["hubs"] = h.groupby(keys)["hub"].agg(", ".join)
+            t = t.reset_index().sort_values("shipped", ascending=False, kind="stable")
             out = []
-            for key, grp in d.groupby(keys):
-                key = key if isinstance(key, tuple) else (key,)
-                cnt = grp["status"].value_counts()
-                row = dict(zip(keys, key)) | {"shipped": int(len(grp))}
-                for k in ["delivered", "out_for_delivery", "in_transit", "failed_rto", "no_status"]:
-                    row[k] = int(cnt.get(k, 0))
-                row["delivery_rate"] = round(row["delivered"] / row["shipped"], 4)
-                if "hub" not in keys:
-                    row["hubs"] = ", ".join(grp["hub"].value_counts().index)
+            for r in t.to_dict("records"):
+                row = {k: r[k] for k in keys} | {"shipped": int(r["shipped"])} | {k: int(r[k]) for k in KIT_STATUSES}
+                row["delivery_rate"] = float(r["delivery_rate"])
+                if "hubs" in r:
+                    row["hubs"] = r["hubs"]
                 out.append(row)
-            return sorted(out, key=lambda r: -r["shipped"])
+            return out
         disp = kit_rows(["hub"])
         disp_state = kit_rows(["state"])
         disp_district = kit_rows(["state", "district"])
