@@ -28,6 +28,8 @@
     all: () => ['', ''],
     w1: () => ['2026-12-02', '2026-12-08'],
     w2: () => ['2026-12-09', '2026-12-13'],
+    w3: () => ['2026-12-14', '2026-12-20'],
+    w4: () => ['2026-12-21', '2026-12-27'],
     last7: () => [addDays(OPT.reg_date_max, -6), OPT.reg_date_max],
     branding: () => ['2026-12-08', '2026-12-18'],
   };
@@ -125,6 +127,11 @@
     F.asm.forEach((v) => chip('ASM: ' + v, () => { F.asm = F.asm.filter((x) => x !== v); changed(); }));
     F.state.forEach((v) => chip('State: ' + v, () => { F.state = F.state.filter((x) => x !== v); changed(); }));
     $('f-chips').replaceChildren(...chips);
+    // 14-20 Dec come from the Jio / pending lists: approved and pending customers only
+    const pd = OPT.partial_days || [], note = $('f-partial');
+    const hit = pd.filter((d) => (!F.start || d >= F.start) && (!F.end || d <= F.end));
+    note.hidden = !hit.length;
+    if (hit.length) note.textContent = `${day(hit[0])} – ${day(hit[hit.length - 1])}: partial data. Only approved and pending customers (one row each, from the Jio and pending lists in “Powerplay data.xlsx”); rejected and incomplete entries and SKU counts are missing, so completion and approval rates for those days are too high.`;
   }
 
   function query() {
@@ -255,7 +262,7 @@
   function drawDaily() {
     const box = $('daily');
     const data = DATA.daily.filter((d) => d.registrations != null);
-    if (!data.length) return empty(box, 'No registrations in this date range (the customer file covers 2–13 Dec).');
+    if (!data.length) return empty(box, `No registrations in this date range (customer data covers ${day(OPT.reg_date_min)} – ${day(OPT.reg_date_max)}).`);
     box.replaceChildren();
     const keys = [['approved', 'Approved', C.good], ['pending', 'Pending', C.warn], ['rejected', 'Rejected', C.bad], ['not_completed', 'No bill uploaded', C.muted]];
     const W = box.clientWidth || 600, H = 250, m = { t: 10, r: 4, b: 26, l: 40 };

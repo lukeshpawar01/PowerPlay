@@ -22,8 +22,22 @@ DEFAULT_DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "PowerPlay
 DATA_DIR = pathlib.Path(os.environ.get("POWERPLAY_DATA_DIR", DEFAULT_DIR))
 
 PROMO_FILE = "Powerplay_Promo_All_Data_2-13Dec2026.xlsx"
+# Later update (optional). Only dates AFTER the promo file's last day are taken from it, so 2-13 Dec stays as above:
+#   sheet "Customers 21-27 Dec"            full customer rows, same columns as "All Customer Data"
+#   sheets "Jio Subscription..." and "Pending Approval..."   one row per customer: approved (not a winner) or pending.
+#       Used only for days between the promo file and the full rows (14-20 Dec). They have no rejected or
+#       incomplete entries and no SKU counts, so those days are marked partial on the dashboard.
+#   sheet "Other Winners..."               reward winners; new ones fill the empty draw slots of the reward workbook
+UPDATE_FILE = "Powerplay data.xlsx"
+PARTIAL_SOURCE = "Jio / pending lists (approved and pending customers only)"
+# Full customer export for 14-20 Dec (same columns as "All Customer Data", Date like "14-Dec-26"). Its days replace the
+# Jio / pending list rows above, so those days are no longer partial.
+WEEK_FILE = "Powerplay data 14-20 Dec - Sheet1.csv"
 FORM_FILE = "Power Play offer .xlsx"
 TRACK_FILE = "Retailers Tracking Details Updated.xlsx"
+# Newer DTDC poster-kit tracking (one sheet, "Source" = distributor or hub). When present it replaces TRACK_FILE as the
+# kit list; TRACK_FILE is then read only to keep each kit's hub (matched by AWB / docket number).
+DTDC_FILE = "DTDC_Techno SportsTracking - Poster Tracking.csv"
 # India Post pincode directory (pincode -> district, state); rebuild with reference/build_pincodes.py
 REWARD_FILE = "Technosport_Reward Details (3).xlsx"   # winners: Noise earbuds, Noise watches, MMT vouchers
 REWARD_SHEETS = [("Noise Ear Buds", "Noise earbuds"), ("Noise Smart Watches", "Noise smart watch"), ("MMT Weekly", "MMT voucher")]
@@ -98,9 +112,14 @@ def _short(day):
     return pd.Timestamp(day).strftime("%-d %b") if os.name != "nt" else pd.Timestamp(day).strftime("%#d %b")
 
 
+# other spellings of a state -> the customer file's spelling (the lists in UPDATE_FILE write "Chhattisgarh")
+STATE_ALIASES = {"Chhattisgarh": "Chattisgarh"}
+
+
 def _state_name(s):
     s = " ".join(str(s).split()).strip()
-    return s.title() if s.isupper() else s   # keep the customer file's spellings (e.g. "Chattisgarh")
+    s = s.title() if s.isupper() else s   # keep the customer file's spellings (e.g. "Chattisgarh")
+    return STATE_ALIASES.get(s, s)
 
 
 def _title(series):
@@ -120,8 +139,8 @@ def _clean_shop(name):
 def _bucket(value):
     if value is None or pd.isna(value) or not str(value).strip():
         return "no_status"
-    t = str(value).strip().lower()
-    if t == "delivered":
+    t = " ".join(str(value).lower().split())
+    if t in ("delivered", "direct delivery"):        # direct delivery: handed over by the distributor, no courier
         return "delivered"
     if t == "out for delivery":
         return "out_for_delivery"
@@ -142,10 +161,50 @@ class PowerplayData:
         self._load_rewards()
 
     # ------------------------------------------------------------ loading
+    def _update_sheet(self, prefix):
+        """A sheet of UPDATE_FILE whose name starts with prefix (names carry dates and stray spaces), or None."""
+        path = self.data_dir / UPDATE_FILE
+        if not path.exists():
+            return None
+        if not hasattr(self, "_update_sheets"):
+            self._update_sheets = pd.ExcelFile(path).sheet_names
+        name = next((n for n in self._update_sheets if n.strip().lower().startswith(prefix.lower())), None)
+        return pd.read_excel(path, sheet_name=name) if name else None
+
     def _load_customers(self):
         c = pd.read_excel(self.data_dir / PROMO_FILE, sheet_name="All Customer Data")
+        c["source"] = "Customer file"
+        last = c["Date"].max()
+        full = self._update_sheet("Customers")
+        if full is not None:
+            full["Date"] = pd.to_datetime(full["Date"], errors="coerce")
+            # the 2-13 Dec file had its duplicate rows removed; do the same here (the 21-27 Dec sheet repeats 114 rows)
+            full = full[full["Date"] > last].drop_duplicates().assign(source="Customer file")
+        first_full = full["Date"].min() if full is not None and len(full) else None
+        week = None
+        if (self.data_dir / WEEK_FILE).exists():
+            week = pd.read_csv(self.data_dir / WEEK_FILE)
+            week["Date"] = pd.to_datetime(week["Date"], format="%d-%b-%y", errors="coerce")
+            week = week[(week["Date"] > last) & ((week["Date"] < first_full) if first_full is not None else True)]
+            week = week.drop_duplicates().assign(source="Customer file")   # the export repeats 191 rows exactly
+        week_days = set(week["Date"].dt.normalize()) if week is not None else set()
+        lists = []
+        for prefix, status in (("Jio Subscription", "Approved"), ("Pending Approval", "Pending")):
+            l = self._update_sheet(prefix)
+            if l is None:
+                continue
+            l["Date"] = pd.to_datetime(l["Registered on"], errors="coerce")
+            l = l[(l["Date"] > last) & ((l["Date"] < first_full) if first_full is not None else True)]
+            l = l[~l["Date"].dt.normalize().isin(week_days)]   # days covered by the full export come from it
+            l = l[["Name", "Mobile", "Email", "Store Name", "Store Pincode", "Store City", "Store State", "Date"]].copy()
+            l["Approval Status"], l["Completed"], l["source"] = status, "Yes", PARTIAL_SOURCE
+            l["Region"] = l["Store State"].astype(str).str.strip().eq("Tamil Nadu").map({True: "TN", False: "ROI"})
+            lists.append(l)
+        c = pd.concat([c] + lists + [x for x in (week, full) if x is not None], ignore_index=True)
+        c["Store Pincode"] = c["Store Pincode"].astype(str).str.replace(r"\.0$", "", regex=True).replace("nan", "")
+        self.partial_days = sorted(c.loc[c["source"] == PARTIAL_SOURCE, "Date"].dt.strftime("%Y-%m-%d").unique())
         c["day"] = c["Date"].dt.strftime("%Y-%m-%d")
-        c["state"] = c["Store State"].fillna("Unknown").astype(str).str.strip()
+        c["state"] = c["Store State"].fillna("Unknown").astype(str).str.strip().replace(STATE_ALIASES)
         c["region"] = c["state"].map(region_of)
         c["store_key"] = c["Store Name"].map(_norm) + "|" + c["Store Pincode"].astype(str)
         st = c["Approval Status"]
@@ -271,7 +330,10 @@ class PowerplayData:
                 return shop_state[nk], (info[1] if info else None), "shop name"
             return "Unknown", None, "unknown"
 
-        sheets = pd.read_excel(self.data_dir / TRACK_FILE, sheet_name=None, dtype=str)
+        if (self.data_dir / DTDC_FILE).exists():
+            sheets = self._dtdc_sheets(pin_info)
+        else:
+            sheets = pd.read_excel(self.data_dir / TRACK_FILE, sheet_name=None, dtype=str)
         # states each hub ships to (from kits with a known pincode), so a shop-name match can't land far away
         hub_states = {}
         for hub, df in sheets.items():
@@ -309,7 +371,7 @@ class PowerplayData:
                              "address": " ".join(addr.split()) if isinstance(addr, str) else None,
                              "pincode": pins[0] if pins else None,
                              "city": city.strip().title() if isinstance(city, str) else None,
-                             "awb": str(r[id_cols[0]]).strip(),
+                             "awb": str(r[id_cols[0]]).strip(), "source": r.get("Source"),
                              "kit_status": " ".join(str(r[status_cols[0]]).split()) if pd.notna(r[status_cols[0]]) else None})
         d = pd.DataFrame(rows)
         for st in d["state"].unique():   # states that only appear in the courier sheets (e.g. Chandigarh)
@@ -320,6 +382,35 @@ class PowerplayData:
         d["region"] = d["state"].map(region_of)
         self.d = d
         self._match_retailers()
+
+    def _dtdc_sheets(self, pin_info):
+        """DTDC_FILE as {hub: DataFrame} in the shape of TRACK_FILE's hub sheets, so the same placing code reads it.
+
+        Hub of a kit: its hub in TRACK_FILE (same AWB); else the hub most of its Source's kits came from; else the hub
+        most kits of its state came from; else "Direct / other". Kits with no AWB ("-": direct delivery or post office)
+        are kept, with the AWB shown as "No AWB".
+        """
+        n = pd.read_csv(self.data_dir / DTDC_FILE, dtype=str, encoding_errors="replace").dropna(how="all")
+        n = n[n["Source"].notna()].copy()
+        n["awb_key"] = n["AWB / Docket"].fillna("").str.strip().str.upper()
+        hub_of = {}
+        if (self.data_dir / TRACK_FILE).exists():
+            for hub, df in pd.read_excel(self.data_dir / TRACK_FILE, sheet_name=None, dtype=str).items():
+                for col in [c for c in df.columns if any(k in c.lower() for k in ["awb", "docket", "c/n", "barcode"])][:1]:
+                    for a in df[col].dropna().astype(str).str.strip().str.upper():
+                        hub_of.setdefault(a, hub)
+        n["hub"] = n["awb_key"].map(lambda a: hub_of.get(a) if len(a) > 4 else None)
+        src_hub = n.dropna(subset=["hub"]).groupby("Source")["hub"].agg(lambda x: x.mode().iloc[0])
+        n["hub"] = n["hub"].fillna(n["Source"].map(src_hub))
+        pin6 = n["Pincode"].fillna("").str.extract(r"(\d{6})")[0]
+        n["_st"] = pin6.map(lambda p: pin_info.get(p, (None,))[0] if isinstance(p, str) else None)
+        st_hub = n.dropna(subset=["hub", "_st"]).groupby("_st")["hub"].agg(lambda x: x.mode().iloc[0])
+        n["hub"] = n["hub"].fillna(n["_st"].map(st_hub)).fillna("Direct / other")
+        out = pd.DataFrame({"hub": n["hub"], "Name": n["Retailer Name"], "Address": n["Address"],
+                            "Pin Code": n["Pincode"], "City": n["District"],
+                            "AWB": n["awb_key"].where(n["awb_key"].str.len() > 4, "No AWB"),
+                            "Status": n["Delivery Status"], "Source": n["Source"]})
+        return {hub: g.drop(columns="hub") for hub, g in out.groupby("hub")}
 
     # ------------------------------------------------------------ retailer activation
     def _match_retailers(self):
@@ -405,6 +496,7 @@ class PowerplayData:
         return {
             "date_min": days[0], "date_max": days[-1],
             "reg_date_min": self.c["day"].min(), "reg_date_max": self.c["day"].max(),
+            "partial_days": self.partial_days,
             "rsms": [r for r in RSM_ORDER if r in set(self.asm_rsm.values())],
             "asms": sorted([{"asm": a, "rsm": r, "state": self.asm_state[a]} for a, r in self.asm_rsm.items()],
                            key=lambda x: x["asm"]),
@@ -505,6 +597,7 @@ class PowerplayData:
         w = pd.DataFrame(rows, columns=["prize", "pool", "slots", "draw", "draw_label", "draw_start", "draw_end", "week", "mobile",
                                         "name", "email", "store", "store_pincode", "store_city", "state", "sms_sent", "address",
                                         "verified", "delivery_status", "delivered", "voucher_status", "skill_answer"])
+        w = self._add_update_winners(w)
         w["region"] = w["state"].map(region_of)
         w["rsm"] = w["state"].map(lambda x: self.state_rsm.get(x, STATE_RSM_ASSUMED.get(x, "Unassigned")))
         w["day"] = w["draw_end"]                              # for the date filter: when the slot was drawn
@@ -525,6 +618,11 @@ class PowerplayData:
         w.loc[has & w["entries"].isna(), "bill_check"] = "Not in customer file"
         w.loc[has & (w["approved_entries"] > 0), "bill_check"] = "Approved"
         w.loc[has & w["entries"].notna() & ~(w["approved_entries"] > 0), "bill_check"] = "Not approved"
+        if "sheet_bill" in w:
+            # the update file's winners sheet (as of 20 Dec) is newer than the 2-13 Dec rows, and winners are left out of
+            # its Jio list, so a 14-20 Dec winning bill has no customer row: use the sheet wherever the rows show no approval
+            nf = (w["bill_check"] != "Approved") & w["mobile"].notna() & w["sheet_bill"].notna()
+            w.loc[nf, "bill_check"] = w.loc[nf, "sheet_bill"].map(lambda v: "Approved" if str(v).strip().lower() == "approved" else "Not approved")
         stores = w[has].assign(k=w["store"].fillna("").map(_norm)).groupby("k")["mobile"].transform("size")
         w["store_winners"] = 0
         w.loc[has, "store_winners"] = stores.values
@@ -543,6 +641,37 @@ class PowerplayData:
                     "region": ("region", "Region"), "rsm": ("rsm", "RSM"), "first_approved": ("first_approved", "First approved bill"),
                     "approved_entries": ("approved_entries", "Approved bills"), "week": ("week_label", "Week")}
     HOTSTAR_HEADERS = {**{k: h for k, (_, h) in HOTSTAR_COLS.items()}, "check": "Check"}
+
+    def _add_update_winners(self, w):
+        """Winners in UPDATE_FILE's winners sheet that the reward workbook does not list yet (e.g. the 17-18 Dec
+        draws) go into the first empty slot of the same prize, pool and draw date."""
+        n = self._update_sheet("Other Winners")
+        if n is None:
+            return w
+        prize_of = {"noise earbuds": "Noise earbuds", "noise smartwatch": "Noise smart watch", "noise smart watch": "Noise smart watch",
+                    "makemytrip voucher": "MMT voucher", "mmt voucher": "MMT voucher"}
+        known = set(w["mobile"].dropna())
+        for _, r in n.iterrows():
+            mob = re.sub(r"\D", "", str(r["Mobile"]).replace(".0", ""))[-10:]
+            prize = prize_of.get(str(r["Reward"]).strip().lower())
+            start, _ = _parse_dates(str(r["Draw date / week"]))
+            if not mob or mob in known or not prize or start is None:
+                continue
+            state = _state_name(r["Store State"]) if pd.notna(r["Store State"]) else "Unknown"
+            pool = "TN" if state == "Tamil Nadu" else "ROI"
+            free = w[(w["prize"] == prize) & (w["pool"] == pool) & (w["draw_start"] == start.strftime("%Y-%m-%d")) & w["mobile"].isna()]
+            if free.empty:
+                continue
+            txt = lambda col: (" ".join(str(r[col]).split()) if pd.notna(r[col]) else None)
+            w.loc[free.index[0], ["mobile", "name", "email", "store", "store_pincode", "store_city", "state"]] = [
+                mob, txt("Name"), txt("Email"), txt("Store Name"), (txt("Store Pincode") or "").replace(".0", "") or None,
+                (txt("Store City") or "").title() or None, state]
+            known.add(mob)
+        # bill status the update file gives each winner (winners are left out of its Jio list, so 14-20 Dec winners
+        # have no customer row); used when the customer rows do not have them
+        mob10 = n["Mobile"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True).str[-10:]
+        w["sheet_bill"] = w["mobile"].map(dict(zip(mob10, n["Bill status in customer data"])))
+        return w
 
     def hotstar_frame(self, filters=None):
         """Jio Hotstar list: every customer (one per mobile) with at least one approved bill in the filtered
@@ -767,7 +896,8 @@ class PowerplayData:
             "pending": int(c["pending"].sum()), "rejected": int(c["rejected"].sum()),
             "not_completed": int(c["not_completed"].sum()),
             "stores": int(c["store_key"].nunique()), "states": int(c["state"].nunique()),
-            "avg_skus_per_bill": round(float(c["SKUs Purchased"].mean()), 2) if len(c) else None,
+            # rows from the Jio / pending lists (14-20 Dec) have no SKU count: average only the rows that do
+            "avg_skus_per_bill": round(float(c["SKUs Purchased"].mean()), 2) if c["SKUs Purchased"].notna().any() else None,
             "branding_audits": int(len(f)), "branding_asms": int(f["asm"].nunique()),
             "branding_dup_phones": int(f["Retailer Phone Number"].duplicated().sum()),
             "kits_shipped": int(len(d)), "kits_delivered": int((d["status"] == "delivered").sum()),

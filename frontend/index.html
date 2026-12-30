@@ -70,6 +70,8 @@
             <option value="all">All dates</option>
             <option value="w1">Promo week 1 (2–8 Dec)</option>
             <option value="w2">Promo week 2 (9–13 Dec)</option>
+            <option value="w3">Promo week 3 (14–20 Dec)</option>
+            <option value="w4">Promo week 4 (21–27 Dec)</option>
             <option value="last7">Last 7 days of data</option>
             <option value="branding">Branding period (8–18 Dec)</option>
             <option value="custom">Custom range…</option>
@@ -84,13 +86,14 @@
         <button type="button" class="pp-btn" id="f-reset">Reset</button>
       </div>
       <div class="pp-chips" id="f-chips"></div>
+      <p class="pp-badge" id="f-partial" hidden></p>
       <p class="pp-sub pp-hint">Tip: click a state row, an RSM box, an ASM bar or a day's bar to filter by it. Filters stay on as you switch modules.</p>
     </section>
 
     <!-- ===================== MODULE: OVERVIEW ===================== -->
     <div class="pp-module" id="m-overview" data-title="Overview" data-group="Summary">
       <section class="pp-card pp-hero">
-        <p class="pp-sub">TechnoSport consumer promo · registrations 2–13 Dec 2026 · retailer branding audits 8–18 Dec · kit courier tracking by hub</p>
+        <p class="pp-sub">TechnoSport consumer promo · registrations 2–27 Dec 2026 · retailer branding audits 8–18 Dec · kit courier tracking by hub</p>
         <p class="pp-lede">Of <b data-k="registrations">—</b> registrations, <b data-r="completion_rate" data-f="pct">—</b> uploaded a bill and <b data-r="approval_rate" data-f="pct">—</b> of those were approved. Promo kits have reached <b data-r="kit_delivery_rate" data-f="pct">—</b> of the retailers they were shipped to.</p>
       </section>
       <section class="pp-tiles">
@@ -158,7 +161,7 @@
       <section class="pp-grid">
         <div class="pp-card">
           <h3>From registration to approved reward</h3>
-          <p class="pp-sub">All registrations 2–13 Dec 2026, after duplicate rows were removed</p>
+          <p class="pp-sub">All registrations 2–27 Dec 2026, after duplicate rows were removed</p>
           <div class="pp-funnel" id="funnel"></div>
         </div>
         <div class="pp-card">
@@ -393,7 +396,7 @@
           <span class="pp-sub" id="kit-count"></span>
           <button type="button" class="pp-btn" id="kit-csv">Download CSV</button>
         </div>
-        <p class="pp-badge">Date filter doesn't apply here: courier sheets have no shipping dates. Kits are placed by pincode (India Post directory), then the address, then the shop name; <span id="kit-located">—</span>.</p>
+        <p class="pp-badge">Date filter doesn't apply here: the tracking file has no shipping dates. Kits are placed by pincode (India Post directory), then the address, then the shop name; <span id="kit-located">—</span>.</p>
         <div class="pp-legend">
           <span><i class="pp-sw" style="background:var(--good)"></i>Delivered</span>
           <span><i class="pp-sw" style="background:var(--s1)"></i>Out for delivery</span>
@@ -542,11 +545,11 @@
       <section class="pp-card pp-notes">
         <h3>How these numbers are worked out</h3>
         <ul>
-          <li><b>Registration</b>: one row in the consumer promo customer file (2–13 Dec), after duplicate rows were removed. One customer can register more than once.</li>
+          <li><b>Registration</b>: one row in the consumer promo customer file, after duplicate rows were removed. One customer can register more than once. <b>2–13 Dec</b> come from <code>Powerplay_Promo_All_Data_2-13Dec2026.xlsx</code> and <b>21–27 Dec</b> from the “Customers 21-27 Dec” sheet of <code>Powerplay data.xlsx</code> (full rows). <b>14–20 Dec</b> come from the full export <code>Powerplay data 14-20 Dec - Sheet1.csv</code> (191 exact duplicate rows removed); it gives 9,030 unique customers for 2–20 Dec, matching the Summary sheet. Reward winners from the 17–18 Dec draws come from the file’s winners sheet.</li>
           <li><b>Bill uploaded</b>: the customer finished the entry by uploading a bill. <b>Approved / pending / rejected</b> apply only to these. <b>No bill</b> = registered but never uploaded a bill ("Completed = No" in the All Customer Data sheet).</li>
           <li><b>Store</b>: the store name customers typed plus its pincode, so the count runs higher than the true number of shops.</li>
           <li><b>Kit state and district</b>: each kit's pincode is looked up in the India Post All India Pincode Directory (data.gov.in, saved in <code>backend/reference/pincode_directory.csv</code>). Kits with no pincode are placed by a state or district named in the address, then by a customer store with the same shop name in a state that hub ships to, then by the home state of a single-state hub (Jammu, Assam). The rest are Unknown.</li>
-          <li><b>Kit status</b>: latest courier status on each hub's sheet. In transit includes received or at destination, accepted and pickup rescheduled; RTO / not delivered includes undelivered and incomplete address.</li>
+          <li><b>Kit status</b>: from the DTDC poster tracking file (<code>DTDC_Techno SportsTracking - Poster Tracking.csv</code>), which replaced the hub-wise tracking workbook. <b>Delivered</b> includes Direct Delivery (handed over by the distributor, no courier docket). <b>In transit</b> includes Dispatched Through Post Office, which cannot be tracked. <b>RTO</b> = returned to sender. A kit's <b>hub</b> is its hub in the old workbook (same AWB); new kits take the hub of their distributor (the file's Source column) or of their state; the rest are shown as Direct / other. Kits whose address is only a post office name (174 Ranchi kits) cannot be placed in a state.</li>
           <li><b>Retailer activation</b>: a retailer from the courier tracking file is <b>activated</b> when the customer file has at least one registration at the same shop: same pincode and the same (or nearly the same) store name. <b>Likely activated</b> = same store name in the same state but a different or missing pincode. <b>Not activated</b> = no matching registration found; a few may be active under a store name customers typed very differently, so check before chasing. <b>Can't check</b> = the Assam sheet lists only the destination town, not the retailer. <b>Branding ASM / distributor</b> come from a Power Play offer form response with the same shop name, when there is one.</li>
           <li><b>Branding audit</b>: one Power Play offer form response with shop-front, tent card and poster photos.</li>
           <li><b>RSM and ASM filters</b>: the customer file has no RSM or ASM, so they filter by territory. Branding-form shops were matched to customer stores by name to find which states each RSM covers and each ASM's home state. Choosing an ASM shows customers in that ASM's home state, which other ASMs may share. States with no match got an RSM by geography (Gujarat, Haryana, Himachal Pradesh, Pondicherry, Sikkim, Nagaland, Andaman); you can change this in <code>data_builder.py</code>.</li>
