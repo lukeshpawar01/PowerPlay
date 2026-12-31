@@ -83,11 +83,12 @@
         <div class="pp-field"><span>RSM</span><div class="pp-ms" id="f-rsm" data-name="rsm" data-all="All RSMs"></div></div>
         <div class="pp-field"><span>ASM / Executive</span><div class="pp-ms" id="f-asm" data-name="asm" data-all="All ASMs" data-search="1"></div></div>
         <div class="pp-field"><span>State</span><div class="pp-ms" id="f-state" data-name="state" data-all="All states" data-search="1"></div></div>
+        <div class="pp-field"><span>Distributor</span><div class="pp-ms" id="f-distributor" data-name="distributor" data-all="All distributors" data-search="1"></div></div>
         <button type="button" class="pp-btn" id="f-reset">Reset</button>
       </div>
       <div class="pp-chips" id="f-chips"></div>
       <p class="pp-badge" id="f-partial" hidden></p>
-      <p class="pp-sub pp-hint">Tip: click a state row, an RSM box, an ASM bar or a day's bar to filter by it. Filters stay on as you switch modules.</p>
+      <p class="pp-sub pp-hint">Tip: click a state or distributor row, an RSM box, an ASM bar or a day's bar to filter by it. Filters stay on as you switch modules.</p>
     </section>
 
     <!-- ===================== MODULE: OVERVIEW ===================== -->
@@ -202,6 +203,14 @@
             <span><i class="pp-sw" style="background:var(--s1)"></i>Share of registrations</span>
           </div>
           <div class="pp-chart" id="depth" role="img" aria-label="Share of stores vs share of registrations per store bucket"></div>
+        </div>
+      </section>
+      <section class="pp-card">
+        <h3>Distributors</h3>
+        <p class="pp-sub">Registrations, kits and branding audits per distributor · a registration belongs to the distributor whose kit went to that store; in states with one distributor, to that distributor; otherwise it is Unassigned · click a row to filter</p>
+        <div class="pp-tablewrap" style="max-height:640px">
+          <table><thead><tr><th>Distributor</th><th>RSM</th><th>Registrations</th><th class="r">Customers</th><th class="r">Stores</th><th class="r">Approved</th><th class="r">Kits</th><th class="r">Kits delivered</th><th class="r">Audits</th></tr></thead>
+          <tbody id="dist-sum"></tbody></table>
         </div>
       </section>
     </div>
@@ -490,7 +499,7 @@
           <table><thead id="ra-head"><tr>
             <th data-sort="retailer">Retailer</th><th data-sort="city">City / address</th><th class="r" data-sort="pincode">Pincode</th><th data-sort="state">State</th>
             <th data-sort="rsm">RSM</th><th data-sort="hub">Hub</th><th data-sort="awb">AWB</th><th data-sort="kit_status">Kit status</th>
-            <th data-sort="branding_asm">Branding ASM</th><th data-sort="branding_distributor">Distributor</th>
+            <th data-sort="branding_asm">Branding ASM</th><th data-sort="distributor">Distributor</th>
             <th class="r" data-sort="registrations">Registrations</th><th data-sort="activation">Activation</th>
           </tr></thead>
           <tbody id="ra-rows"></tbody></table>
@@ -550,6 +559,7 @@
           <li><b>Store</b>: the store name customers typed plus its pincode, so the count runs higher than the true number of shops.</li>
           <li><b>Kit state and district</b>: each kit's pincode is looked up in the India Post All India Pincode Directory (data.gov.in, saved in <code>backend/reference/pincode_directory.csv</code>). Kits with no pincode are placed by a state or district named in the address, then by a customer store with the same shop name in a state that hub ships to, then by the home state of a single-state hub (Jammu, Assam). The rest are Unknown.</li>
           <li><b>Kit status</b>: from the DTDC poster tracking file (<code>DTDC_Techno SportsTracking - Poster Tracking.csv</code>), which replaced the hub-wise tracking workbook. <b>Delivered</b> includes Direct Delivery (handed over by the distributor, no courier docket). <b>In transit</b> includes Dispatched Through Post Office, which cannot be tracked. <b>RTO</b> = returned to sender. A kit's <b>hub</b> is its hub in the old workbook (same AWB); new kits take the hub of their distributor (the file's Source column) or of their state; the rest are shown as Direct / other. Kits whose address is only a post office name (174 Ranchi kits) cannot be placed in a state.</li>
+          <li><b>Distributor</b>: distributors and their states come from <code>TD Distributors - State Mapping.xlsx</code> (Krishna Marketing, KC Garments and Jodhpur Apparels are inactive and left out; Test Textiles is a test account). Sri Sai Enterprise in the kit list and branding form is the same Andhra Pradesh distributor and is shown as <b>Virat Sports Wear</b>. Distributors that sent kits but are not in the mapping (BK Enterprises, Radhe Radhe Apparels, Noble Sports, Dhoot &amp; Co., Arti Hosiery, Kripal Traders, Bismi Tex, U S Urbanic) are added with the states that got 10% or more of their kits. A <b>kit</b> belongs to its Source in the DTDC file; kits under the Ranchi courier hub go to the only distributor of their state (Odisha: Anand Sports, Jharkhand: Anand Distribution). A <b>registration</b> belongs to, in this order: the distributor whose kit went to the same store (the kit list always wins); the distributor of the same retailer in the BO retailer list (<code>TD_BO_dashboard.csv.gz</code> from Dropbox /Power BI: same pincode, same or nearly the same name, one active distributor that serves that state; KC Garments, Krishna, Savo Investments, Sports &amp; Paper House and Sri Sai Durga Traders – Bhadrachalam are not active this quarter and are ignored); a shop audited by a form-only distributor; the only distributor of the state; otherwise <b>Unassigned</b>. Unassigned only matters when you filter by distributor: totals without a distributor filter include every registration. Ranchi-hub kits are matched to the BO retailer list the same way. Sri Sai Durga Trader – Jeypore gets its BO retailers in Odisha; the rest of Odisha stays with Anand Sports. Two distributors are not in the mapping sheet: <b>Jeyaram Agency</b> (Tamil Nadu: Tirunelveli and Thoothukudi) and <b>Sri Sai Durga Trader – Jeypore</b> (Odisha: Koraput). A customer store in those pincode areas whose name matches a shop they audited is theirs, unless a kit links it to another distributor. Branding <b>audits</b> use the form's distributor; ASMs are the form's ASMs for that distributor (the mapping's ASM only when the form has none). <b>Winners</b> take the distributor of their registration.</li>
           <li><b>Retailer activation</b>: a retailer from the courier tracking file is <b>activated</b> when the customer file has at least one registration at the same shop: same pincode and the same (or nearly the same) store name. <b>Likely activated</b> = same store name in the same state but a different or missing pincode. <b>Not activated</b> = no matching registration found; a few may be active under a store name customers typed very differently, so check before chasing. <b>Can't check</b> = the Assam sheet lists only the destination town, not the retailer. <b>Branding ASM / distributor</b> come from a Power Play offer form response with the same shop name, when there is one.</li>
           <li><b>Branding audit</b>: one Power Play offer form response with shop-front, tent card and poster photos.</li>
           <li><b>RSM and ASM filters</b>: the customer file has no RSM or ASM, so they filter by territory. Branding-form shops were matched to customer stores by name to find which states each RSM covers and each ASM's home state. Choosing an ASM shows customers in that ASM's home state, which other ASMs may share. States with no match got an RSM by geography (Gujarat, Haryana, Himachal Pradesh, Pondicherry, Sikkim, Nagaland, Andaman); you can change this in <code>data_builder.py</code>.</li>

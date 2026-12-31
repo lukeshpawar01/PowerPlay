@@ -1,5 +1,5 @@
 /* Powerplay dashboard frontend.
-   Filters (dates, region, RSM, ASM, state) are sent to the backend, which returns
+   Filters (dates, region, RSM, ASM, state, distributor) are sent to the backend, which returns
    the filtered aggregates; every chart is redrawn from that answer. */
 (function () {
   const fmt0 = d3.format(',');
@@ -16,7 +16,7 @@
   const API = window.API_BASE || '';
 
   let DATA = null, OPT = null, ctrl = null;
-  const F = { start: '', end: '', region: [], rsm: [], asm: [], state: [] };
+  const F = { start: '', end: '', region: [], rsm: [], asm: [], state: [], distributor: [] };
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -42,22 +42,40 @@
   // territory helpers
   const rsmOfState = (s) => (OPT.states.find((x) => x.state === s) || {}).rsm;
   const regionOf = (s) => (OPT.states.find((x) => x.state === s) || {}).region || 'Other';
+  // distributors chosen in the filter -> their states / ASMs / RSMs (null = no distributor chosen)
+  const selDists = () => (F.distributor.length ? OPT.distributors.filter((d) => F.distributor.includes(d.distributor)) : null);
+  const distStates = () => { const s = selDists(); return s && new Set(s.flatMap((d) => d.states)); };
+  const distAsms = () => { const s = selDists(); const a = s && s.flatMap((d) => d.asms); return a && a.length ? new Set(a) : null; };
+  const distRsms = () => { const s = selDists(); return s && new Set(s.flatMap((d) => d.rsms)); };
+  function distItems() {
+    return OPT.distributors
+      .filter((d) => !F.rsm.length || d.rsms.some((r) => F.rsm.includes(r)))
+      .filter((d) => !F.region.length || d.states.some((s) => F.region.includes(regionOf(s))))
+      .filter((d) => !F.state.length || d.states.some((s) => F.state.includes(s)))
+      .filter((d) => !F.asm.length || !d.asms.length || d.asms.some((a) => F.asm.includes(a)))
+      .map((d) => ({ value: d.distributor, label: d.distributor,
+        sub: d.distributor === 'Unassigned' ? 'no store or state link' : (d.home_states.length ? d.home_states : d.states).join(', ') }));
+  }
   function asmItems() {
+    const da = distAsms();
     return OPT.asms
+      .filter((a) => !da || da.has(a.asm))
       .filter((a) => !F.rsm.length || F.rsm.includes(a.rsm))
       .filter((a) => !F.region.length || F.region.includes(regionOf(a.state)))
       .filter((a) => !F.state.length || F.state.includes(a.state))
       .map((a) => ({ value: a.asm, label: a.asm, sub: a.state === 'Unknown' ? a.rsm : `${a.rsm} · ${a.state}` }));
   }
   function stateItems() {
+    const ds = distStates();
     return OPT.states
+      .filter((s) => !ds || ds.has(s.state))
       .filter((s) => !F.rsm.length || F.rsm.includes(s.rsm))
       .filter((s) => !F.region.length || F.region.includes(s.region))
       .map((s) => ({ value: s.state, label: s.state, sub: s.rsm }));
   }
-  const rsmItems = () => OPT.rsms.map((r) => ({ value: r, label: r, sub: OPT.states.filter((s) => s.rsm === r).length + ' states' }));
+  const rsmItems = () => OPT.rsms.filter((r) => { const dr = distRsms(); return !dr || dr.has(r); }).map((r) => ({ value: r, label: r, sub: OPT.states.filter((s) => s.rsm === r).length + ' states' }));
   const regionItems = () => OPT.regions.map((r) => ({ value: r, label: r, sub: OPT.states.filter((s) => s.region === r).length + ' states' }));
-  const ITEMS = { region: regionItems, rsm: rsmItems, asm: asmItems, state: stateItems };
+  const ITEMS = { region: regionItems, rsm: rsmItems, asm: asmItems, state: stateItems, distributor: distItems };
 
   // ----- multi-select dropdown -----
   const MS = {};
@@ -109,6 +127,10 @@
     F.asm = F.asm.filter((a) => asms.has(a));
     const states = new Set(stateItems().map((i) => i.value));
     F.state = F.state.filter((s) => states.has(s));
+    const rsms = new Set(rsmItems().map((i) => i.value));
+    F.rsm = F.rsm.filter((r) => rsms.has(r));
+    const dists = new Set(distItems().map((i) => i.value));
+    F.distributor = F.distributor.filter((d) => dists.has(d));
   }
 
   function syncControls() {
@@ -126,6 +148,7 @@
     F.rsm.forEach((v) => chip('RSM: ' + v, () => { F.rsm = F.rsm.filter((x) => x !== v); changed(); }));
     F.asm.forEach((v) => chip('ASM: ' + v, () => { F.asm = F.asm.filter((x) => x !== v); changed(); }));
     F.state.forEach((v) => chip('State: ' + v, () => { F.state = F.state.filter((x) => x !== v); changed(); }));
+    F.distributor.forEach((v) => chip('Distributor: ' + v, () => { F.distributor = F.distributor.filter((x) => x !== v); changed(); }));
     $('f-chips').replaceChildren(...chips);
     // 14-20 Dec come from the Jio / pending lists: approved and pending customers only
     const pd = OPT.partial_days || [], note = $('f-partial');
@@ -138,7 +161,7 @@
     const p = new URLSearchParams();
     if (F.start) p.set('start', F.start);
     if (F.end) p.set('end', F.end);
-    for (const k of ['region', 'rsm', 'asm', 'state']) if (F[k].length) p.set(k, F[k].join(','));
+    for (const k of ['region', 'rsm', 'asm', 'state', 'distributor']) if (F[k].length) p.set(k, F[k].join(','));
     return p.toString();
   }
 
@@ -155,7 +178,7 @@
   function initFilters() {
     const p = new URLSearchParams(location.search);
     F.start = p.get('start') || ''; F.end = p.get('end') || '';
-    for (const k of ['region', 'rsm', 'asm', 'state']) F[k] = (p.get(k) || '').split(',').filter(Boolean);
+    for (const k of ['region', 'rsm', 'asm', 'state', 'distributor']) F[k] = (p.get(k) || '').split(',').filter(Boolean);
 
     for (const id of ['f-start', 'f-end']) { $(id).min = OPT.date_min; $(id).max = OPT.date_max; }
     $('f-preset').addEventListener('change', (e) => {
@@ -165,7 +188,7 @@
     $('f-start').addEventListener('change', (e) => { F.start = e.target.value; if (F.end && F.start > F.end) F.end = F.start; changed(); });
     $('f-end').addEventListener('change', (e) => { F.end = e.target.value; if (F.start && F.end < F.start) F.start = F.end; changed(); });
     document.querySelectorAll('.pp-ms').forEach(makeMS);
-    $('f-reset').addEventListener('click', () => { Object.assign(F, { start: '', end: '', region: [], rsm: [], asm: [], state: [] }); changed(); });
+    $('f-reset').addEventListener('click', () => { Object.assign(F, { start: '', end: '', region: [], rsm: [], asm: [], state: [], distributor: [] }); changed(); });
     prune();
     syncControls();
   }
@@ -400,6 +423,23 @@
     }));
   }
 
+  function drawDistSummary() {
+    const tb = $('dist-sum'), rows = DATA.dist_summary || [];
+    if (!rows.length) return emptyRow(tb, 9);
+    const max = d3.max(rows, (d) => d.registrations) || 1;
+    tb.replaceChildren(...rows.map((d) => {
+      const un = d.distributor === 'Unassigned';
+      const tr = el('tr', 'pp-clickable' + (F.distributor.includes(d.distributor) ? ' pp-sel' : '') + (un ? ' pp-muted' : ''));
+      tr.title = un ? 'Registrations and kits that no store link or one-distributor state ties to a distributor · click to filter'
+        : `${d.distributor} · ${d.states || '—'} · RSM ${d.rsms || '—'}\n${fmt(d.registrations)} registrations: ${fmt(d.by_store)} via the store's kit, ${fmt(d.by_bo)} via the BO retailer list, the rest by state · click to filter`;
+      const nm = el('td'); nm.append(el('div', null, d.distributor)); nm.append(el('small', 'pp-sub', un ? 'not linked' : (d.states || '')));
+      tr.append(nm, cell(d.rsms || '—'), barCell(d.registrations, max, 70), cell(fmt(d.customers), 'r'), cell(fmt(d.stores), 'r'),
+        cell(pct(d.approval_rate), 'r'), cell(fmt(d.kits), 'r'), cell(pct(d.delivery_rate), 'r'), cell(fmt(d.audits), 'r'));
+      tr.addEventListener('click', () => { F.distributor = toggle(F.distributor, d.distributor); changed(); });
+      return tr;
+    }));
+  }
+
   function drawDepth() {
     const box = $('depth'), data = DATA.store_depth;
     if (!d3.sum(data, (d) => d.stores)) return empty(box);
@@ -515,7 +555,7 @@
   function kdBase() {   // rows of the selected group (all statuses), after search
     const q = KD.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return (KD.rows || []).filter((r) => Object.entries(KD.sel.key).every(([k, v]) => (r[k] || 'Unknown') === v) &&
-      (!q.length || q.every((w) => [r.retailer, r.address, r.city, r.pincode, r.district, r.awb, r.branding_asm, r.branding_distributor].join(' ').toLowerCase().includes(w))));
+      (!q.length || q.every((w) => [r.retailer, r.address, r.city, r.pincode, r.district, r.awb, r.branding_asm, r.distributor].join(' ').toLowerCase().includes(w))));
   }
   function kdDraw() {
     const on = !!KD.sel;
@@ -576,7 +616,7 @@
   function kdCsv() {
     const cols = [['retailer', 'Retailer'], ['address', 'Address'], ['pincode', 'Pincode'], ['district', 'District'], ['state', 'State'], ['rsm', 'RSM'],
       ['hub', 'Hub'], ['awb', 'AWB'], ['kit_status', 'Kit status'], ['activation', 'Activation'], ['registrations', 'Registrations'],
-      ['branding_asm', 'Branding ASM'], ['branding_distributor', 'Distributor']];
+      ['branding_asm', 'Branding ASM'], ['distributor', 'Distributor']];
     const esc = (v) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
     const lines = [cols.map((c) => c[1]).join(',')].concat(kdRows().map((r) => cols.map(([c]) => esc(c === 'awb' || c === 'pincode' ? (r[c] ? '="' + r[c] + '"' : '') : r[c])).join(',')));
     const url = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
@@ -662,6 +702,7 @@
     vbars($('basket'), DATA.basket, 'skus_per_bill', 'registrations', String, (d) => [`${d.skus_per_bill} SKUs on the bill`, [`${fmt(d.registrations)} registrations`]]);
     drawDaily();
     drawStates();
+    drawDistSummary();
     drawDepth();
     drawStores();
     drawDispatch();
@@ -802,7 +843,7 @@
   function raBase() {   // rows after kit status + search, before the activation choice
     const q = RA.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return RA.data.rows.filter((r) => (!RA.kit || r.status === RA.kit || (RA.kit === 'on_way' && (r.status === 'in_transit' || r.status === 'out_for_delivery'))) && (!RA.hub || r.hub === RA.hub) &&
-      (!q.length || q.every((w) => [r.retailer, r.address, r.city, r.pincode, r.state, r.hub, r.awb, r.branding_asm, r.branding_distributor].join(' ').toLowerCase().includes(w))));
+      (!q.length || q.every((w) => [r.retailer, r.address, r.city, r.pincode, r.state, r.hub, r.awb, r.branding_asm, r.distributor].join(' ').toLowerCase().includes(w))));
   }
   function raRows() {
     const k = RA.key, dir = RA.asc ? 1 : -1;
@@ -879,7 +920,7 @@
       const ac = el('td'); const t = el('span', 'pp-stag'); const dot = el('i');
       dot.style.background = `var(--${(RA_ACT.find((x) => x[0] === r.activation) || [0, 'muted'])[1]})`; t.append(dot, r.activation); ac.append(t);
       tr.append(nm, ad, cell(r.pincode || '—', 'r'), cell(r.state), cell(r.rsm), cell(r.hub), cell(r.awb), cell(r.kit_status || KIT_LABEL[r.status]),
-        cell(r.branding_asm || '—'), cell(r.branding_distributor || '—'), cell(fmt(r.registrations), 'r'), ac);
+        cell(r.branding_asm || '—'), cell(r.distributor || '—'), cell(fmt(r.registrations), 'r'), ac);
       return tr;
     }));
     more.hidden = rows.length <= RA.shown;
@@ -888,7 +929,7 @@
   function raCsv() {
     const cols = [['retailer', 'Retailer'], ['address', 'Address'], ['city', 'City'], ['pincode', 'Pincode'], ['state', 'State'], ['region', 'Region'],
       ['rsm', 'RSM'], ['hub', 'Hub'], ['awb', 'AWB'], ['kit_status', 'Kit status'], ['branding_asm', 'Branding ASM'],
-      ['branding_distributor', 'Distributor'], ['registrations', 'Registrations'], ['approved', 'Approved'], ['activation', 'Activation']];
+      ['distributor', 'Distributor'], ['registrations', 'Registrations'], ['approved', 'Approved'], ['activation', 'Activation']];
     const esc = (v) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
     const lines = [cols.map((c) => c[1]).join(',')].concat(raRows().map((r) => cols.map((c) => esc(c[0] === 'awb' || c[0] === 'pincode' ? (r[c[0]] ? '="' + r[c[0]] + '"' : '') : r[c[0]])).join(',')));
     const url = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
@@ -1073,10 +1114,10 @@
     $('hs-more').addEventListener('click', () => { RW.hshown += 100; drawHotstar(); });
     $('hs-checktag').addEventListener('click', () => { RW.hcheck = ''; RW.hshown = 100; drawHotstar(); });
     $('rw-csv').addEventListener('click', () => RW.data && csvDownload('powerplay_reward_winners.csv', [['draw_label', 'Draw date'], ['week_label', 'Week'], ['prize', 'Prize'], ['pool', 'Pool'],
-      ['name', 'Name'], ['mobile', 'Mobile'], ['email', 'Email'], ['store', 'Store'], ['store_city', 'Store city'], ['state', 'State'], ['rsm', 'RSM'], ['bill_check', 'Bill check'],
+      ['name', 'Name'], ['mobile', 'Mobile'], ['email', 'Email'], ['store', 'Store'], ['store_city', 'Store city'], ['state', 'State'], ['rsm', 'RSM'], ['distributor', 'Distributor'], ['bill_check', 'Bill check'],
       ['statuses', 'Statuses in customer file'], ['fulfilment', 'Stage'], ['delivery_status', 'Delivery status'], ['voucher_status', 'Voucher email'], ['address', 'Address'], ['skill_answer', 'Skill answer (TN)']], rwRows()));
     $('hs-csv').addEventListener('click', () => RW.data && csvDownload('powerplay_jio_hotstar.csv', [['first_approved', 'First approved bill'], ['name', 'Name'], ['mobile', 'Mobile'], ['email', 'Email'],
-      ['store', 'Store'], ['city', 'City'], ['state', 'State'], ['region', 'Region'], ['rsm', 'RSM'], ['approved_entries', 'Approved bills'], ['week', 'Week'], ['check', 'Check']], hsRows().map((r) => ({ ...r, reward: 'Jio Hotstar' }))));
+      ['store', 'Store'], ['city', 'City'], ['state', 'State'], ['region', 'Region'], ['rsm', 'RSM'], ['distributor', 'Distributor'], ['approved_entries', 'Approved bills'], ['week', 'Week'], ['check', 'Check']], hsRows().map((r) => ({ ...r, reward: 'Jio Hotstar' }))));
   }
 
   // ================================================================ light / dark theme

@@ -7,7 +7,7 @@ Endpoints:
   GET  /api/options     -> values for the filter dropdowns (dates, RSMs, ASMs, states, regions)
   GET  /api/dashboard   -> every dataset, filtered. Query params (all optional, lists comma-separated):
                              start=2026-12-02  end=2026-12-13
-                             rsm=Amit,Prabhakar  asm=Srinivasa N  state=Karnataka,Kerala  region=TN
+                             rsm=Amit,Prabhakar  asm=Srinivasa N  state=Karnataka,Kerala  region=TN  distributor=Heera Exports Inc
   GET  /api/customers   -> customer directory (contains personal data!). Same filters, plus
                              q=search words  store=<store_key from /api/dashboard stores>  status=Approved,Pending,Rejected,No bill  sort=date|name|...
                              desc=true  page=1  size=50
@@ -69,33 +69,31 @@ def options():
 
 @app.get("/api/dashboard")
 def dashboard(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None):
-    filters = {"start": start, "end": end, "rsm": _list(rsm), "asm": _list(asm),
-               "state": _list(state), "region": _list(region)}
-    result = data().dashboard(filters)
+              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None):
+    result = data().dashboard(_filters(start, end, rsm, asm, state, region, distributor))
     return {"loaded_at": _state["loaded_at"], **result}
 
 
-def _filters(start, end, rsm, asm, state, region):
+def _filters(start, end, rsm, asm, state, region, distributor=None):
     return {"start": start, "end": end, "rsm": _list(rsm), "asm": _list(asm),
-            "state": _list(state), "region": _list(region)}
+            "state": _list(state), "region": _list(region), "distributor": _list(distributor)}
 
 
 @app.get("/api/customers")
 def customers(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None,
+              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None,
               q: str = "", status: Optional[str] = None, sort: str = "date", desc: bool = True,
               page: int = 1, size: int = 50, store: Optional[str] = None):
-    return data().customers(_filters(start, end, rsm, asm, state, region), q, _list(status), sort, desc, page, size, store)
+    return data().customers(_filters(start, end, rsm, asm, state, region, distributor), q, _list(status), sort, desc, page, size, store)
 
 
 @app.get("/api/customers.csv")
 def customers_csv(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-                  asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None,
+                  asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None,
                   q: str = "", status: Optional[str] = None, sort: str = "date", desc: bool = True,
                   store: Optional[str] = None):
     d = data()
-    out, _ = d.customer_frame(_filters(start, end, rsm, asm, state, region), q, _list(status), sort, desc, store)
+    out, _ = d.customer_frame(_filters(start, end, rsm, asm, state, region, distributor), q, _list(status), sort, desc, store)
     out = out.drop(columns="store_key").rename(columns={k: h for k, (_, h) in d.CUSTOMER_COLS.items()})
     buf = io.StringIO()
     out.to_csv(buf, index=False)
@@ -105,29 +103,29 @@ def customers_csv(start: Optional[str] = None, end: Optional[str] = None, rsm: O
 
 @app.get("/api/retailers")
 def retailers(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None):
+              asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None):
     """Retailers that were sent a promo kit, and whether they are activated (have customer registrations)."""
-    return data().retailers(_filters(start, end, rsm, asm, state, region))
+    return data().retailers(_filters(start, end, rsm, asm, state, region, distributor))
 
 
 @app.get("/api/rewards")
 def rewards(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-            asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None):
+            asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None):
     """Reward winners (Noise earbuds, Noise watches, MMT vouchers) and the Jio Hotstar list (contains personal data!)."""
-    return data().rewards(_filters(start, end, rsm, asm, state, region))
+    return data().rewards(_filters(start, end, rsm, asm, state, region, distributor))
 
 
 @app.get("/api/rewards.xlsx")
 def rewards_xlsx(start: Optional[str] = None, end: Optional[str] = None, rsm: Optional[str] = None,
-                 asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None):
+                 asm: Optional[str] = None, state: Optional[str] = None, region: Optional[str] = None, distributor: Optional[str] = None):
     """Excel workbook: Summary, Winners (one row per winner) and Jio Hotstar (approved customers without a prize)."""
     import pandas as pd
     d = data()
-    r = d.rewards(_filters(start, end, rsm, asm, state, region))
+    r = d.rewards(_filters(start, end, rsm, asm, state, region, distributor))
     win = pd.DataFrame(r["winners"]).rename(columns={
         "prize": "Prize", "pool": "Pool", "draw": "Draw", "draw_label": "Draw date (sheet)", "draw_start": "Draw date",
         "week_label": "Week", "name": "Name", "mobile": "Mobile", "email": "Email", "store": "Store", "store_city": "Store city",
-        "state": "Store state", "region": "Region", "rsm": "RSM", "bill_check": "Bill check", "statuses": "Statuses in customer file",
+        "state": "Store state", "region": "Region", "rsm": "RSM", "distributor": "Distributor", "bill_check": "Bill check", "statuses": "Statuses in customer file",
         "sms_sent": "SMS sent", "address": "Address", "verified": "Verified", "delivery_status": "Delivery status",
         "voucher_status": "Voucher email", "fulfilment": "Stage", "skill_answer": "Skill answer (TN)", "store_winners": "Winners from this store"})
     hs = pd.DataFrame(r["hotstar"]).rename(columns=d.HOTSTAR_HEADERS)

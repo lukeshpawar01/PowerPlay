@@ -45,6 +45,44 @@ PINCODE_FILE = pathlib.Path(__file__).resolve().parent / "reference" / "pincode_
 
 RSM_ORDER = ["Amit", "Akhilesh", "Prabhakar", "Samarpan"]
 
+# ------------------------------------------------------------ distributors
+# Distributor -> state list from the sales team. Distributors it does not list but that sent promo kits are added with
+# the states their kits went to. Inactive ones are left out.
+DIST_FILE = "TD Distributors - State Mapping.xlsx"
+DIST_INACTIVE = {"Krishna Marketing", "KC Garments", "Jodhpur Apparels", "Test Textiles"}
+UNASSIGNED = "Unassigned"
+# BO retailer list (retailer -> distributor), the compact file the BO_data notebook writes to Dropbox /Power BI.
+# Used for stores no kit links to. Distributors not active this quarter are ignored.
+BO_FILE = "TD_BO_dashboard.csv.gz"
+BO_INACTIVE = {"KC Garments", "Krishna", "Savo Investments", "Sports & Paper House", "Sri Sai Durga Traders - Bhadrachalam"}
+BO_FUZZY = 0.9   # name similarity for a BO match when the name is not the same or contained
+# distributors only in the branding form (no kits, not in the mapping): state and the pincode areas of their audited
+# shops. Customer stores there whose name matches one of their audited shops are theirs (unless a kit links the store
+# to another distributor). They do not count for the one-distributor-per-state rule.
+AUDIT_DISTRIBUTORS = {
+    "Jeyaram Agency": ("Tamil Nadu", ("627", "628")),               # Tirunelveli, Thoothukudi
+    "Sri Sai Durga Trader - Jeypore": ("Odisha", ("764",)),        # Koraput (Jeypore, Kotpad)
+}
+# names used in the kit list (Source) and the branding form -> the name shown on the dashboard
+DIST_ALIASES = {
+    "Amber": "Amber Marketing", "Bk Enterprises": "BK Enterprises", "Creative Marketing": "Creative Marketing Group",
+    "EM BEE": "EM Bee Sports", "Gandhi": "Gandhi Creation", "Gaurav": "Gaurav Trading Company",
+    "Heera": "Heera Exports Inc", "Heera Export": "Heera Exports Inc", "Heera Export, M S Shree Ram Hosiery": "Heera Exports Inc",
+    "Indigo fashion": "Indigo Fashions", "Indigo Fashion": "Indigo Fashions",
+    "Ishwar Sports": "Ishwar Sports & Fitness", "Ishwar Sports And Fitness": "Ishwar Sports & Fitness",
+    "Kanchan": "Kanchan Sales Corporation", "M S Shree Ram Hosiery": "Shree Ram Hosiery",
+    "MD Creations": "MD Creation", "Md Creation": "MD Creation", "Mukesh Readymade": "Mukesh Readymade Stores",
+    "Noble": "Noble Sports", "Om Sri Satnam": "Om Sri Satnam Sakhi Traders", "Om Sri Satnam Saki Traders": "Om Sri Satnam Sakhi Traders",
+    "Radhe Radhe": "Radhe Radhe Apparels", "Rm Readymade": "RM Readymades", "SH Hosiery": "S H Hosiery",
+    "Shivaani Sports, Jeyaram Agency": "Shivaani Sports", "Singh Sports": "Singh Sports & Distributors",
+    "Singh Sports And Distributors": "Singh Sports & Distributors",
+    "Sri Sai Enterprise": "Virat Sports Wear",            # same distributor in Andhra Pradesh, shown as Virat Sports Wear
+    "Tirupati": "Tirupati Enterprises",
+    # kit-list distributors the state mapping does not list (added with their kit states)
+    "BK Enterprises": "BK Enterprises", "Dhoot & Co.": "Dhoot & Co.", "Arti Hosiery": "Arti Hosiery",
+    "Kripal Traders": "Kripal Traders", "Bismi Tex": "Bismi Tex", "U S Urbanic": "U S Urbanic",
+}
+
 # States with no branding-form match get an RSM by geography. Edit if wrong.
 STATE_RSM_ASSUMED = {
     "Gujarat": "Samarpan", "Goa": "Samarpan", "Dadra and Nagar Haveli and Daman and Diu": "Samarpan",
@@ -158,6 +196,7 @@ class PowerplayData:
         self._load_form()
         self._build_territories()
         self._load_dispatch()
+        self._build_distributors()
         self._load_rewards()
 
     # ------------------------------------------------------------ loading
@@ -456,6 +495,139 @@ class PowerplayData:
             keys.append(k); how.append(h); asm.append(info.get("asm")); dist.append(info.get("distributor"))
         d["store_keys"], d["match"], d["branding_asm"], d["branding_distributor"] = keys, how, asm, dist
 
+    def _build_distributors(self):
+        """Give every registration, kit and branding audit one distributor.
+
+        Kit: its Source (the kit list wins over everything). Kits under a courier hub (Ranchi) have no Source
+        distributor: their retailer is looked up in the BO retailer list (same pincode, same or nearly the same name),
+        else they go to the only distributor of their state.
+        Registration, first rule that applies: the distributor whose kit went to the same store; the BO distributor of
+        the same retailer (one active distributor that serves the store's state); a shop audited by a form-only
+        distributor (AUDIT_DISTRIBUTORS); the only distributor of the state; else Unassigned.
+        """
+        c, f, d = self.c, self.f, self.d
+        canon = {_norm(k): v for k, v in DIST_ALIASES.items()}
+        for name in AUDIT_DISTRIBUTORS:
+            canon[_norm(name)] = name
+        master = {}
+        path = self.data_dir / DIST_FILE
+        self.dist_file_found = path.exists()
+        if path.exists():
+            for _, r in pd.read_excel(path, sheet_name=0).iterrows():
+                name = " ".join(str(r["Distributor"]).split())
+                if name in DIST_INACTIVE or name.lower() == "nan":
+                    continue
+                canon.setdefault(_norm(name), name)
+                e = master.setdefault(name, {"code": r.get("Distributor Code"), "city": r.get("City"), "states": set(),
+                                             "sheet_asm": r.get("ASM"), "listed": True})
+                e["states"].add(_state_name(r["State"]))
+        cn = lambda x: canon.get(_norm(x)) if isinstance(x, str) and x.strip() and x.strip().lower() != "nan" else None
+
+        d["distributor"] = d["source"].map(cn)
+        for name, g in d.dropna(subset=["distributor"]).groupby("distributor"):
+            if name not in master:   # in the kit list only: its states are where 10%+ of its kits went (2+ kits)
+                vc = g.loc[g["state"] != "Unknown", "state"].value_counts()
+                master[name] = {"code": None, "city": None, "states": set(vc[(vc >= 2) & (vc >= 0.1 * vc.sum())].index) or set(vc.index[:1]),
+                                "sheet_asm": None, "listed": False}
+        state_d = {}
+        for n, e in master.items():
+            for st in e["states"]:
+                state_d.setdefault(st, set()).add(n)
+        single = {st: next(iter(v)) for st, v in state_d.items() if len(v) == 1}
+        # form-only distributors serve their state too, but do not break the one-distributor-per-state rule
+        serves = {st: set(v) for st, v in state_d.items()}
+        for name, (st, _) in AUDIT_DISTRIBUTORS.items():
+            master[name] = {"code": None, "city": None, "states": {st}, "sheet_asm": None, "listed": False}
+            serves.setdefault(st, set()).add(name)
+
+        # BO retailer list: pincode -> (name variants, distributor); inactive distributors are left out
+        bo_pin = {}
+        bo_path = self.data_dir / BO_FILE
+        self.bo_file_found = bo_path.exists()
+        if bo_path.exists():
+            b = pd.read_csv(bo_path, usecols=["Quarter_Start", "Retailer_ID", "Retailer Name", "Distributor", "Pincode"], low_memory=False)
+            b = b.sort_values("Quarter_Start").drop_duplicates("Retailer_ID", keep="last")
+            for name, dist, pin in zip(b["Retailer Name"], b["Distributor"], b["Pincode"]):
+                dn = cn(dist)
+                if not dn or dist in BO_INACTIVE or not isinstance(name, str) or pd.isna(pin):
+                    continue
+                nks = {_clean_shop(name), _clean_shop(re.sub(r"-[^-]*$", "", name))} - {""}   # "WORLD SPORTS-ALLHABAD"
+                bo_pin.setdefault(str(int(pin)), []).append((nks, dn))
+
+        def bo_match(name, pin, state):
+            """BO distributor of the retailer with this pincode and (nearly) this name; None if none or several."""
+            nk = _clean_shop(name) if isinstance(name, str) else ""
+            if len(nk) < 3 or not pin:
+                return None
+            exact, near = set(), {}
+            for nks, dist in bo_pin.get(str(pin), []):
+                if state and state != "Unknown" and dist not in serves.get(state, ()):
+                    continue
+                if any(a == nk or (min(len(a), len(nk)) >= 6 and (a in nk or nk in a)) for a in nks):
+                    exact.add(dist)
+                elif len(nk) >= 5:
+                    near[dist] = max(near.get(dist, 0), max(difflib.SequenceMatcher(None, a, nk).ratio() for a in nks))
+            if exact:
+                return next(iter(exact)) if len(exact) == 1 else None
+            close = [dd for dd, r in near.items() if r >= BO_FUZZY]
+            return close[0] if len(close) == 1 else None
+
+        self._bo_match = bo_match
+        miss = d["distributor"].isna()      # courier-hub kits: BO retailer, else the state's only distributor
+        d.loc[miss, "distributor"] = [bo_match(n, p, st) or single.get(st) for n, p, st in
+                                      zip(d.loc[miss, "retailer"], d.loc[miss, "pincode"], d.loc[miss, "state"])]
+        d["distributor"] = d["distributor"].fillna(UNASSIGNED)
+
+        store_d = {}
+        for dist, keys in zip(d["distributor"], d["store_keys"]):
+            if dist != UNASSIGNED:
+                for k in keys:
+                    store_d.setdefault(k, {}).setdefault(dist, 0)
+                    store_d[k][dist] += 1
+
+        store_info = c.drop_duplicates(["store_key", "state"]).set_index(["store_key", "state"])[["Store Name", "Store Pincode"]]
+
+        def pick(key, st):
+            cnt = store_d.get(key)
+            if cnt:   # several distributors sent this store a kit: prefer one that serves its state, then the most kits
+                pool = {n: v for n, v in cnt.items() if n in state_d.get(st, ())} or cnt
+                return max(sorted(pool), key=lambda n: pool[n]), "store"
+            name, pin = store_info.loc[(key, st)]
+            bo = bo_match(name, pin, st)
+            if bo:
+                return bo, "bo"
+            return (single[st], "state") if st in single else (UNASSIGNED, "none")
+        pairs = {kp: pick(*kp) for kp in set(zip(c["store_key"], c["state"]))}
+        c["distributor"] = [pairs[kp][0] for kp in zip(c["store_key"], c["state"])]
+        c["dist_by"] = [pairs[kp][1] for kp in zip(c["store_key"], c["state"])]
+
+        for name, (st, pfx) in AUDIT_DISTRIBUTORS.items():   # shops audited by a form-only distributor
+            shops = {_clean_shop(x) for x in f.loc[f["distributor"].map(cn) == name, "Shop Name"]} - {""}
+            for key, sname, pin in c.loc[(c["state"] == st) & c["dist_by"].isin(["state", "none"]), ["store_key", "Store Name", "Store Pincode"]].drop_duplicates("store_key").itertuples(index=False):
+                nk = _clean_shop(sname)
+                if len(nk) >= 4 and str(pin).startswith(pfx) and any(a == nk or (min(len(a), len(nk)) >= 6 and (a in nk or nk in a)) for a in shops):
+                    hit = c["store_key"] == key
+                    c.loc[hit, "distributor"], c.loc[hit, "dist_by"] = name, "audit"
+
+        f["distributor_form"] = f["distributor"]
+        f["distributor"] = f["distributor_form"].map(lambda x: cn(x) or x)   # Jeyaram Agency etc. keep their form name
+
+        self.dist_state, self.dist_single = state_d, single
+        info = {}
+        for n, e in master.items():
+            fa = f[f["distributor"] == n]
+            sts = sorted(e["states"] | set(c.loc[c["distributor"] == n, "state"]) | set(d.loc[d["distributor"] == n, "state"]) - {"Unknown"})
+            asms = sorted(fa["asm"].unique()) if len(fa) else ([str(e["sheet_asm"])] if isinstance(e["sheet_asm"], str) else [])
+            rsms = [r for r in RSM_ORDER if r in {self.state_rsm.get(st) for st in sts}]
+            info[n] = {"distributor": n, "code": e["code"] if isinstance(e["code"], str) else None,
+                       "city": e["city"] if isinstance(e["city"], str) else None, "home_states": sorted(e["states"]),
+                       "states": sts, "asms": asms, "asm_from": "branding form" if len(fa) else "state mapping",
+                       "rsms": rsms, "listed": e["listed"]}
+        un = sorted((set(c.loc[c["distributor"] == UNASSIGNED, "state"]) | set(d.loc[d["distributor"] == UNASSIGNED, "state"])) - {"Unknown"})
+        info[UNASSIGNED] = {"distributor": UNASSIGNED, "code": None, "city": None, "home_states": [], "states": un, "asms": [],
+                            "asm_from": None, "rsms": [r for r in RSM_ORDER if r in {self.state_rsm.get(st) for st in un}], "listed": False}
+        self.dist_info = info
+
     def retailers(self, filters=None):
         """Kit retailers with their registrations in the filtered period: who is activated, who is not."""
         c, _, d = self._filter(filters or {})
@@ -471,7 +643,7 @@ class PowerplayData:
         d["retailer"] = d["retailer"].fillna(d["city"]).fillna("—")   # Assam sheet: only the destination town is known
         d["store_key"] = [ks[0] if ks else None for ks in d["store_keys"]]
         cols = ["retailer", "address", "city", "pincode", "district", "state", "region", "rsm", "hub", "awb", "kit_status", "status", "located_by",
-                "branding_asm", "branding_distributor", "registrations", "approved", "activation", "match", "store_key"]
+                "branding_asm", "branding_distributor", "distributor", "registrations", "approved", "activation", "match", "store_key"]
         out = d[cols].sort_values(["activation", "status", "hub", "retailer"], kind="stable")
 
         def summary(g):
@@ -503,6 +675,7 @@ class PowerplayData:
             "states": [{"state": s, "region": region_of(s), "rsm": self.state_rsm.get(s, "Unassigned"),
                         "territory": self.state_src.get(s, "assumed")} for s in states],
             "regions": REGIONS,
+            "distributors": sorted(self.dist_info.values(), key=lambda x: (x["distributor"] == UNASSIGNED, x["distributor"].lower())),
         }
 
     # ------------------------------------------------------------ filtering
@@ -536,6 +709,10 @@ class PowerplayData:
 
         c = by_date(by_geo(self.c))
         fm = by_date(self.f)
+        dist = f.get("distributor") or []
+        if dist:
+            c = c[c["distributor"].isin(dist)]
+            fm = fm[fm["distributor"].isin(dist)]
         if rsm:
             fm = fm[fm["rsm"].isin(rsm)]
         if asm:
@@ -545,6 +722,8 @@ class PowerplayData:
         if region:
             fm = fm[fm["region"].isin(region)]
         d = by_geo(self.d)  # courier sheets have no reliable dates
+        if dist:
+            d = d[d["distributor"].isin(dist)]
         return c, fm, d
 
     # ------------------------------------------------------------ rewards (winners + Jio Hotstar)
@@ -623,6 +802,8 @@ class PowerplayData:
             # its Jio list, so a 14-20 Dec winning bill has no customer row: use the sheet wherever the rows show no approval
             nf = (w["bill_check"] != "Approved") & w["mobile"].notna() & w["sheet_bill"].notna()
             w.loc[nf, "bill_check"] = w.loc[nf, "sheet_bill"].map(lambda v: "Approved" if str(v).strip().lower() == "approved" else "Not approved")
+        mob_d = c.groupby("mob10")["distributor"].agg(lambda x: x.mode().iloc[0])
+        w["distributor"] = w["mobile"].map(mob_d).fillna(w["state"].map(self.dist_single)).fillna(UNASSIGNED)
         stores = w[has].assign(k=w["store"].fillna("").map(_norm)).groupby("k")["mobile"].transform("size")
         w["store_winners"] = 0
         w.loc[has, "store_winners"] = stores.values
@@ -638,7 +819,7 @@ class PowerplayData:
     REWARD_STEPS = ["Won", "SMS sent", "Details received", "Verified", "Delivered"]
     HOTSTAR_COLS = {"name": ("Name", "Name"), "mobile": ("mob10", "Mobile"), "email": ("Email", "Email"),
                     "store": ("Store Name", "Store"), "city": ("Store City", "City"), "state": ("state", "State"),
-                    "region": ("region", "Region"), "rsm": ("rsm", "RSM"), "first_approved": ("first_approved", "First approved bill"),
+                    "region": ("region", "Region"), "rsm": ("rsm", "RSM"), "distributor": ("distributor", "Distributor"), "first_approved": ("first_approved", "First approved bill"),
                     "approved_entries": ("approved_entries", "Approved bills"), "week": ("week_label", "Week")}
     HOTSTAR_HEADERS = {**{k: h for k, (_, h) in HOTSTAR_COLS.items()}, "check": "Check"}
 
@@ -681,7 +862,7 @@ class PowerplayData:
         winners = set(self.w["mobile"].dropna())
         a = a[~a["mob10"].isin(winners)].sort_values("day")
         g = a.groupby("mob10").agg(Name=("Name", "first"), Email=("Email", "first"), **{"Store Name": ("Store Name", "first")},
-                                   **{"Store City": ("Store City", "first")}, state=("state", "first"), region=("region", "first"),
+                                   **{"Store City": ("Store City", "first")}, state=("state", "first"), region=("region", "first"), distributor=("distributor", "first"),
                                    first_approved=("day", "min"), approved_entries=("approved", "sum")).reset_index()
         g["rsm"] = g["state"].map(lambda x: self.state_rsm.get(x, "Unassigned"))
         g["week_label"] = g["first_approved"].map(self.day_week).fillna("—")
@@ -712,6 +893,8 @@ class PowerplayData:
         w = self.w
         if allowed is not None:
             w = w[w["state"].isin(allowed)]
+        if filters.get("distributor"):
+            w = w[w["distributor"].isin(filters["distributor"])]
         if filters.get("start"):
             w = w[w["draw_end"].fillna("9999") >= filters["start"]]
         if filters.get("end"):
@@ -737,7 +920,7 @@ class PowerplayData:
         weeks.sort(key=lambda x: (x["week"] == "Whole campaign", x["start"] or ""))
         hs = self.hotstar_frame(filters)
         cols = ["prize", "pool", "draw", "draw_label", "draw_start", "week_label", "name", "mobile", "email", "store", "store_city",
-                "state", "region", "rsm", "bill_check", "statuses", "sms_sent", "address", "verified", "delivery_status",
+                "state", "region", "rsm", "distributor", "bill_check", "statuses", "sms_sent", "address", "verified", "delivery_status",
                 "voucher_status", "fulfilment", "skill_answer", "store_winners"]
         flags = {
             "not_approved": int((won["bill_check"] == "Not approved").sum()),
@@ -765,6 +948,7 @@ class PowerplayData:
         "date": ("day", "Registered on"), "name": ("Name", "Name"), "mobile": ("Mobile", "Mobile"),
         "email": ("Email", "Email"), "store": ("Store Name", "Store"), "city": ("Store City", "City"),
         "state": ("state", "State"), "pincode": ("Store Pincode", "Pincode"), "region": ("region", "Region"),
+        "distributor": ("distributor", "Distributor"),
         "skus": ("SKUs Purchased", "SKUs purchased"), "status": ("status", "Status"),
         "bill_at": ("Bill Uploaded At", "Bill uploaded at"), "entries": ("entries", "Entries by this mobile"),
     }
@@ -864,6 +1048,23 @@ class PowerplayData:
         dist = f.groupby(["distributor", "rsm"]).agg(audits=("Shop Name", "size"), asms=("asm", "nunique")).reset_index().sort_values("audits", ascending=False)
         rsm = asm.groupby("rsm").agg(audits=("audits", "sum"), asms=("asm", "size")).reset_index().sort_values("audits", ascending=False)
 
+        # distributors: registrations, kits and audits per distributor (everything in the filtered view adds up)
+        dc = c.groupby("distributor").agg(registrations=("Mobile", "size"), customers=("mob10", "nunique") if "mob10" in c else ("Mobile", "nunique"),
+                                         stores=("store_key", "nunique"), approved=("approved", "sum"), pending=("pending", "sum"),
+                                         rejected=("rejected", "sum"), completed=("completed", "sum"),
+                                         by_store=("dist_by", lambda x: int((x == "store").sum())),
+                                         by_bo=("dist_by", lambda x: int((x == "bo").sum())))
+        dk = d.groupby("distributor").agg(kits=("status", "size"), delivered=("status", lambda x: int((x == "delivered").sum())))
+        da = f.groupby("distributor").agg(audits=("Shop Name", "size"))
+        ds = dc.join(dk, how="outer").join(da, how="outer").fillna(0).astype(int).reset_index().rename(columns={"index": "distributor"})
+        ds["states"] = ds["distributor"].map(lambda n: ", ".join((self.dist_info.get(n) or {}).get("home_states") or []))
+        ds["rsms"] = ds["distributor"].map(lambda n: " / ".join((self.dist_info.get(n) or {}).get("rsms") or []))
+        ds["listed"] = ds["distributor"].isin([k for k, v in self.dist_info.items() if v["distributor"] != UNASSIGNED])
+        ds["approval_rate"] = (ds["approved"] / ds["registrations"].where(ds["registrations"] > 0)).round(4)
+        ds["delivery_rate"] = (ds["delivered"] / ds["kits"].where(ds["kits"] > 0)).round(4)
+        ds = ds.sort_values(["registrations", "kits"], ascending=False)
+        ds = pd.concat([ds[ds["distributor"] != UNASSIGNED], ds[ds["distributor"] == UNASSIGNED]])
+
         # dispatch by hub / state / district
         KIT_STATUSES = ["delivered", "out_for_delivery", "in_transit", "failed_rto", "no_status"]
 
@@ -952,7 +1153,7 @@ class PowerplayData:
         return {
             "filters": filters, "kpis": kp, "rates": rates, "daily": daily_rows,
             "states": _records(states), "stores": _records(stores), "store_depth": _records(depth),
-            "basket": _records(basket), "asm": _records(asm), "distributors": _records(dist),
+            "basket": _records(basket), "asm": _records(asm), "distributors": _records(dist), "dist_summary": _records(ds),
             "rsm": _records(rsm), "rsm_order": RSM_ORDER, "dispatch": disp,
             "dispatch_state": disp_state, "dispatch_district": disp_district,
             "dispatch_located": {k: int(v) for k, v in located.items()},
